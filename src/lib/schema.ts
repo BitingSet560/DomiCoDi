@@ -1,0 +1,86 @@
+import { query } from "./db";
+
+// Esquema idempotente: se aplica al arrancar el servidor (instrumentation.ts).
+// Para un hackathon basta con CREATE ... IF NOT EXISTS; más adelante, migraciones.
+const SCHEMA = /* sql */ `
+CREATE TABLE IF NOT EXISTS companies (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS plans (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id  uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name        text NOT NULL,
+  concept     text NOT NULL,
+  amount      numeric(12,2) NOT NULL CHECK (amount > 0 AND amount <= 1000000),
+  -- weekly/biweekly: charge_day = día de la semana ISO (1 lunes .. 7 domingo)
+  -- monthly: charge_day = día del mes (1..28)
+  frequency   text NOT NULL CHECK (frequency IN ('weekly','biweekly','monthly')),
+  charge_day  int  NOT NULL CHECK (charge_day BETWEEN 1 AND 28),
+  active      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        text NOT NULL,
+  phone       text NOT NULL UNIQUE CHECK (phone ~ '^[0-9]{10}$'),
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Mandato digital: el cliente autoriza que se le ENVÍEN solicitudes de cobro CoDi
+-- programadas. No es un débito automático: cada pago se autoriza en su banco.
+CREATE TABLE IF NOT EXISTS mandates (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  plan_id               uuid NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+  customer_id           uuid NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  status                text NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','cancelled')),
+  next_charge_date      date NOT NULL,
+  preferred_hour        int  NOT NULL DEFAULT 10 CHECK (preferred_hour BETWEEN 6 AND 22),
+  reminder_days_before  int  NOT NULL DEFAULT 1 CHECK (reminder_days_before BETWEEN 0 AND 7),
+  terms_version         text NOT NULL,
+  accepted_at           timestamptz NOT NULL DEFAULT now(),
+  accepted_ip           text,
+  accepted_user_agent   text,
+  created_at            timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mandates_one_open_per_plan
+  ON mandates (plan_id, customer_id) WHERE status <> 'cancelled';
+
+CREATE TABLE IF NOT EXISTS charges (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  mandate_id          uuid NOT NULL REFERENCES mandates(id) ON DELETE CASCADE,
+  due_date            date NOT NULL,
+  amount              numeric(12,2) NOT NULL,
+  status              text NOT NULL DEFAULT 'scheduled'
+                      CHECK (status IN ('scheduled','requesting','requested','paid','failed','cancelled')),
+  attempts            int  NOT NULL DEFAULT 0,
+  next_attempt_at     timestamptz,
+  pey_transaction_id  text,
+  codi_id             text,
+  requested_at        timestamptz,
+  expires_at          timestamptz,
+  paid_at             timestamptz,
+  last_error          text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (mandate_id, due_date)
+);
+CREATE INDEX IF NOT EXISTS charges_status_idx ON charges (status, next_attempt_at);
+
+CREATE TABLE IF NOT EXISTS events (
+  id          bigserial PRIMARY KEY,
+  mandate_id  uuid NOT NULL REFERENCES mandates(id) ON DELETE CASCADE,
+  charge_id   uuid REFERENCES charges(id) ON DELETE CASCADE,
+  type        text NOT NULL,
+  ref_date    date,
+  message     text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_mandate_idx ON events (mandate_id, created_at DESC);
+`;
+
+export async function ensureSchema(): Promise<void> {
+  await query(SCHEMA);
+}

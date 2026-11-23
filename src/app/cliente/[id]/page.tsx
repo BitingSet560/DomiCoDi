@@ -1,0 +1,254 @@
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import {
+  authorizeAction,
+  payNowAction,
+  setMandateStatusAction,
+  updatePreferencesAction,
+} from "@/app/actions";
+import { AutoRefresh, SubmitButton } from "@/components/client";
+import { Badge, btn, Card, CardTitle, Skeleton } from "@/components/ui";
+import { isMockMode } from "@/lib/codi";
+import { getCustomer, getCustomerCharges, getCustomerEvents, getCustomerMandates } from "@/lib/data";
+import {
+  CHARGE_STATUS,
+  formatDate,
+  formatDateTime,
+  formatHour,
+  formatMoney,
+  frequencyLabel,
+  MANDATE_STATUS,
+} from "@/lib/format";
+
+export default function ClientePage({ params }: PageProps<"/cliente/[id]">) {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-6">
+          <Skeleton className="h-10 w-64" />
+          <Skeleton className="h-64" />
+        </div>
+      }
+    >
+      <Panel params={params} />
+    </Suspense>
+  );
+}
+
+const HOURS = Array.from({ length: 17 }, (_, i) => i + 6);
+
+async function Panel({ params }: { params: Promise<{ id: string }> }) {
+  await connection();
+  const { id } = await params;
+  const customer = await getCustomer(id);
+  if (!customer) notFound();
+
+  const [mandates, charges, events] = await Promise.all([
+    getCustomerMandates(id),
+    getCustomerCharges(id),
+    getCustomerEvents(id),
+  ]);
+  const requested = charges.filter((c) => c.status === "requested");
+  const mock = isMockMode();
+  const active = mandates.filter((m) => m.status === "active");
+  const monthly = active.reduce(
+    (sum, m) => sum + m.amount * (m.frequency === "monthly" ? 1 : m.frequency === "biweekly" ? 26 / 12 : 52 / 12),
+    0,
+  );
+
+  return (
+    <div className="space-y-6">
+      <AutoRefresh seconds={4} />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-slate-500">Mis compromisos de pago</p>
+          <h1 className="text-2xl font-bold">Hola, {customer.name.split(" ")[0]}</h1>
+        </div>
+        <p className="text-sm text-slate-600">
+          {active.length} compromisos activos · aprox. <strong>{formatMoney(monthly)}</strong> al mes
+        </p>
+      </div>
+
+      {requested.map((c) => (
+        <div
+          key={c.id}
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-5"
+        >
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Solicitud de cobro CoDi</p>
+            <p className="mt-1 text-lg font-semibold">
+              {c.company_name} · {formatMoney(c.amount)}
+            </p>
+            <p className="text-sm text-slate-600">
+              {c.concept} · vence {c.expires_at ? formatDateTime(c.expires_at) : "pronto"} · intento {c.attempts}
+            </p>
+          </div>
+          {mock ? (
+            <form action={authorizeAction.bind(null, customer.id, c.id)}>
+              <SubmitButton className={btn.primary} pending="Autorizando…">
+                Autorizar en mi banco (simulado)
+              </SubmitButton>
+            </form>
+          ) : (
+            <p className="text-sm font-medium text-amber-900">Ábrela y autorízala en la app de tu banco.</p>
+          )}
+        </div>
+      ))}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {mandates.length === 0 && (
+            <Card>
+              <p className="text-sm text-slate-500">No tienes compromisos registrados.</p>
+            </Card>
+          )}
+          {mandates.map((m) => (
+            <Card key={m.id}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-emerald-700">{m.company_name}</p>
+                  <h2 className="text-lg font-semibold">{m.plan_name}</h2>
+                  <p className="text-sm text-slate-500">{frequencyLabel(m.frequency, m.charge_day)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xl font-semibold tabular-nums">{formatMoney(m.amount)}</p>
+                  <Badge tone={MANDATE_STATUS[m.status].tone}>{MANDATE_STATUS[m.status].label}</Badge>
+                </div>
+              </div>
+
+              {m.status !== "cancelled" && (
+                <>
+                  <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-sm md:grid-cols-3">
+                    <div>
+                      <p className="text-xs text-slate-500">Próximo cobro</p>
+                      <p className="font-medium">{formatDate(m.next_charge_date)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-500">Te llegará cerca de las</p>
+                      <p className="font-medium">{formatHour(m.preferred_hour)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-500">Recordatorio</p>
+                      <p className="font-medium">
+                        {m.reminder_days_before ? `${m.reminder_days_before} día(s) antes` : "Desactivado"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {m.status === "active" && m.open_charge_status !== "requested" && (
+                      <form action={payNowAction.bind(null, customer.id, m.id)}>
+                        <SubmitButton className={btn.small} pending="Enviando…">
+                          Pagar ahora
+                        </SubmitButton>
+                      </form>
+                    )}
+                    <form
+                      action={setMandateStatusAction.bind(
+                        null,
+                        customer.id,
+                        m.id,
+                        m.status === "active" ? "paused" : "active",
+                      )}
+                    >
+                      <SubmitButton className={btn.small}>{m.status === "active" ? "Pausar" : "Reactivar"}</SubmitButton>
+                    </form>
+                    <form action={setMandateStatusAction.bind(null, customer.id, m.id, "cancelled")}>
+                      <SubmitButton className={btn.danger}>Cancelar mandato</SubmitButton>
+                    </form>
+                  </div>
+
+                  <details className="mt-3 text-sm">
+                    <summary className="cursor-pointer text-slate-500 hover:text-slate-700">Preferencias</summary>
+                    <form
+                      action={updatePreferencesAction.bind(null, customer.id, m.id)}
+                      className="mt-3 flex flex-wrap items-end gap-3"
+                    >
+                      <label className="text-xs text-slate-600">
+                        Hora preferida
+                        <select
+                          name="preferredHour"
+                          defaultValue={m.preferred_hour}
+                          className="mt-1 block rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                        >
+                          {HOURS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHour(h)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-xs text-slate-600">
+                        Recordatorio
+                        <select
+                          name="reminderDays"
+                          defaultValue={m.reminder_days_before}
+                          className="mt-1 block rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                        >
+                          {[0, 1, 2, 3].map((d) => (
+                            <option key={d} value={d}>
+                              {d === 0 ? "Sin recordatorio" : `${d} día(s) antes`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <SubmitButton className={btn.small}>Guardar</SubmitButton>
+                    </form>
+                  </details>
+                </>
+              )}
+            </Card>
+          ))}
+
+          <Card>
+            <CardTitle>Historial de cobros</CardTitle>
+            {charges.length === 0 ? (
+              <p className="text-sm text-slate-500">Todavía no hay cobros.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {charges.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div>
+                      <p className="font-medium">
+                        {c.plan_name} <span className="font-normal text-slate-500">· {formatDate(c.due_date)}</span>
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {c.paid_at
+                          ? `Pagado ${formatDateTime(c.paid_at)}`
+                          : c.status === "scheduled" && c.next_attempt_at
+                            ? `Se enviará ${formatDateTime(c.next_attempt_at)}`
+                            : `${c.attempts} intento(s)`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="tabular-nums">{formatMoney(c.amount)}</span>
+                      <Badge tone={CHARGE_STATUS[c.status].tone}>{CHARGE_STATUS[c.status].label}</Badge>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        <Card className="h-fit">
+          <CardTitle>Notificaciones</CardTitle>
+          {events.length === 0 ? (
+            <p className="text-sm text-slate-500">Sin notificaciones.</p>
+          ) : (
+            <ul className="space-y-3 text-sm">
+              {events.map((e) => (
+                <li key={e.id} className="rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-medium text-emerald-700">{e.company_name}</p>
+                  <p className="text-slate-700">{e.message}</p>
+                  <p className="mt-1 text-xs text-slate-400">{formatDateTime(e.created_at)}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
