@@ -150,16 +150,16 @@ export async function getCompanyActivity(companyId: string, limit = 12): Promise
   return rows;
 }
 
-export type Customer = { id: string; name: string; phone: string };
+export type Customer = { id: string; name: string; phone: string; notify_channel: "whatsapp" | "sms" | "none" };
 
 export async function getCustomer(id: string): Promise<Customer | null> {
   if (!isUuid(id)) return null;
-  const { rows } = await query<Customer>(`SELECT id, name, phone FROM customers WHERE id = $1`, [id]);
+  const { rows } = await query<Customer>(`SELECT id, name, phone, notify_channel FROM customers WHERE id = $1`, [id]);
   return rows[0] ?? null;
 }
 
 export async function findCustomerByPhone(phone: string): Promise<Customer | null> {
-  const { rows } = await query<Customer>(`SELECT id, name, phone FROM customers WHERE phone = $1`, [phone]);
+  const { rows } = await query<Customer>(`SELECT id, name, phone, notify_channel FROM customers WHERE phone = $1`, [phone]);
   return rows[0] ?? null;
 }
 
@@ -204,8 +204,18 @@ export async function getCustomerCharges(customerId: string, limit = 20): Promis
 }
 
 export async function getCustomerEvents(customerId: string, limit = 15) {
-  const { rows } = await query<{ id: string; type: string; message: string; created_at: Date; company_name: string }>(
-    `SELECT e.id, e.type, e.message, e.created_at, co.name AS company_name
+  const { rows } = await query<{
+    id: string;
+    type: string;
+    message: string;
+    created_at: Date;
+    company_name: string;
+    notify_status: string | null;
+    notify_channel: string | null;
+    notify_error: string | null;
+  }>(
+    `SELECT e.id, e.type, e.message, e.created_at, co.name AS company_name,
+            e.notify_status, e.notify_channel, e.notify_error
        FROM events e
        JOIN mandates m ON m.id = e.mandate_id
        JOIN plans p ON p.id = m.plan_id

@@ -30,7 +30,8 @@ export async function seedDemo(): Promise<void> {
     for (const [i, c] of CUSTOMERS.entries()) {
       const plan = plans.rows[i % 2 === 0 ? 0 : 1];
       const cust = await db.query<{ id: string }>(
-        `INSERT INTO customers (name, phone) VALUES ($1, $2) RETURNING id`,
+        // Teléfonos ficticios: sin avisos reales para no mandar mensajes a desconocidos.
+        `INSERT INTO customers (name, phone, notify_channel) VALUES ($1, $2, 'none') RETURNING id`,
         [c.name, c.phone],
       );
       const step = plan.frequency === "monthly" ? "1 month" : "7 days";

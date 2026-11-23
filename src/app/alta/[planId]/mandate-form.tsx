@@ -58,6 +58,25 @@ export function MandateForm({ planId, company }: { planId: string; company: stri
         </div>
       </div>
 
+      <fieldset>
+        <legend className={label}>¿Por dónde te avisamos?</legend>
+        <div className="grid grid-cols-3 gap-2 text-sm">
+          {[
+            ["whatsapp", "WhatsApp"],
+            ["sms", "SMS"],
+            ["none", "Solo en la app"],
+          ].map(([value, text]) => (
+            <label
+              key={value}
+              className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 px-2 py-2 has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 has-[:checked]:text-emerald-800"
+            >
+              <input type="radio" name="notifyChannel" value={value} defaultChecked={value === "whatsapp"} className="sr-only" />
+              {text}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
         <p className="mb-2 font-semibold">Mandato digital</p>
         <ul className="list-disc space-y-1 pl-5">
@@ -67,6 +86,7 @@ export function MandateForm({ planId, company }: { planId: string; company: stri
           </li>
           <li>Si una solicitud vence sin autorizarla, se me podrá reenviar hasta 3 veces.</li>
           <li>Puedo pausar o cancelar este mandato en cualquier momento desde mi panel.</li>
+          <li>Acepto recibir recordatorios y avisos de cobro por el canal que elegí.</li>
         </ul>
         <label className="mt-3 flex items-start gap-2">
           <input type="checkbox" name="accept" required className="mt-0.5 size-4 accent-emerald-600" />

@@ -5,6 +5,7 @@ import {
   authorizeAction,
   payNowAction,
   setMandateStatusAction,
+  updateChannelAction,
   updatePreferencesAction,
 } from "@/app/actions";
 import { AutoRefresh, SubmitButton } from "@/components/client";
@@ -19,6 +20,7 @@ import {
   formatMoney,
   frequencyLabel,
   MANDATE_STATUS,
+  notifyLabel,
 } from "@/lib/format";
 
 export default function ClientePage({ params }: PageProps<"/cliente/[id]">) {
@@ -65,9 +67,30 @@ async function Panel({ params }: { params: Promise<{ id: string }> }) {
           <p className="text-sm text-slate-500">Mis compromisos de pago</p>
           <h1 className="text-2xl font-bold">Hola, {customer.name.split(" ")[0]}</h1>
         </div>
-        <p className="text-sm text-slate-600">
-          {active.length} compromisos activos · aprox. <strong>{formatMoney(monthly)}</strong> al mes
-        </p>
+        <div className="flex flex-col items-end gap-2">
+          <p className="text-sm text-slate-600">
+            {active.length} compromisos activos · aprox. <strong>{formatMoney(monthly)}</strong> al mes
+          </p>
+          <form action={updateChannelAction.bind(null, customer.id)} className="flex items-center gap-2 text-sm">
+            <label htmlFor="notifyChannel" className="text-slate-500">
+              Avisos por
+            </label>
+            <select
+              id="notifyChannel"
+              name="notifyChannel"
+              defaultValue={customer.notify_channel}
+              key={customer.notify_channel}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1"
+            >
+              <option value="whatsapp">WhatsApp</option>
+              <option value="sms">SMS</option>
+              <option value="none">Solo en la app</option>
+            </select>
+            <SubmitButton className={btn.small} pending="…">
+              Guardar
+            </SubmitButton>
+          </form>
+        </div>
       </div>
 
       {requested.map((c) => (
@@ -242,7 +265,19 @@ async function Panel({ params }: { params: Promise<{ id: string }> }) {
                 <li key={e.id} className="rounded-xl bg-slate-50 p-3">
                   <p className="text-xs font-medium text-emerald-700">{e.company_name}</p>
                   <p className="text-slate-700">{e.message}</p>
-                  <p className="mt-1 text-xs text-slate-400">{formatDateTime(e.created_at)}</p>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-400">{formatDateTime(e.created_at)}</p>
+                    {(() => {
+                      const n = notifyLabel(e.notify_status, e.notify_channel);
+                      return (
+                        n && (
+                          <span title={e.notify_error ?? undefined}>
+                            <Badge tone={n.tone}>{n.label}</Badge>
+                          </span>
+                        )
+                      );
+                    })()}
+                  </div>
                 </li>
               ))}
             </ul>

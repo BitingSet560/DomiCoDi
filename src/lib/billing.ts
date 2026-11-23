@@ -1,6 +1,6 @@
-import type { PoolClient } from "pg";
 import { getPool, query, withTransaction } from "./db";
 import { PeyError } from "./pey";
+import { flushNotifications, logEvent } from "./notify";
 import { checkPaid, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
 import { formatDate, formatDateTime, formatHour, formatMoney, TZ, todayMx } from "./format";
 
@@ -14,18 +14,6 @@ import { formatDate, formatDateTime, formatHour, formatMoney, TZ, todayMx } from
 
 export const MAX_ATTEMPTS = Number(process.env.CODI_MAX_ATTEMPTS ?? 3);
 const RETRY_DELAY_MINUTES = Number(process.env.CODI_RETRY_DELAY_MINUTES ?? 60);
-
-type Db = Pick<PoolClient, "query">;
-
-async function logEvent(
-  db: Db,
-  e: { mandateId: string; chargeId?: string | null; type: string; message: string; refDate?: string },
-) {
-  await db.query(
-    `INSERT INTO events (mandate_id, charge_id, type, message, ref_date) VALUES ($1, $2, $3, $4, $5)`,
-    [e.mandateId, e.chargeId ?? null, e.type, e.message, e.refDate ?? null],
-  );
-}
 
 const ADVANCE_SQL = `
   CASE p.frequency
@@ -342,11 +330,14 @@ export async function chargeNow(mandateId: string): Promise<void> {
     });
   }
   if (chargeId) await dispatchDueCharges(chargeId);
+  await flushNotifications();
 }
 
 /** Simulación de la app bancaria: el cliente autoriza la solicitud CoDi pendiente. */
 export async function simulateAuthorization(chargeId: string): Promise<boolean> {
-  return markChargePaid(chargeId, new Date());
+  const paid = await markChargePaid(chargeId, new Date());
+  await flushNotifications();
+  return paid;
 }
 
 export async function runBillingTick(): Promise<void> {
@@ -354,7 +345,10 @@ export async function runBillingTick(): Promise<void> {
   const reminders = await sendReminders();
   await syncRequestedCharges();
   const sent = await dispatchDueCharges();
-  if (created || reminders || sent) {
-    console.log(`[billing] cobros creados: ${created}, recordatorios: ${reminders}, solicitudes enviadas: ${sent}`);
+  const notified = await flushNotifications();
+  if (created || reminders || sent || notified) {
+    console.log(
+      `[billing] cobros creados: ${created}, recordatorios: ${reminders}, solicitudes enviadas: ${sent}, avisos: ${notified}`,
+    );
   }
 }

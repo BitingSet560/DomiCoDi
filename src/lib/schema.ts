@@ -79,6 +79,22 @@ CREATE TABLE IF NOT EXISTS events (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_mandate_idx ON events (mandate_id, created_at DESC);
+
+-- Avisos por WhatsApp / SMS (v2). El cliente elige el canal al darse de alta.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS notify_channel text NOT NULL DEFAULT 'whatsapp';
+DO $$ BEGIN
+  ALTER TABLE customers ADD CONSTRAINT customers_notify_channel_chk
+    CHECK (notify_channel IN ('whatsapp','sms','none'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- notify_status: NULL = no se notifica; pending -> sending -> sent | simulated | skipped | failed
+ALTER TABLE events ADD COLUMN IF NOT EXISTS notify_status text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS notify_channel text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS notify_error text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS notify_attempts int NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS provider_message_id text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS notified_at timestamptz;
+CREATE INDEX IF NOT EXISTS events_notify_pending_idx ON events (created_at) WHERE notify_status = 'pending';
 `;
 
 export async function ensureSchema(): Promise<void> {

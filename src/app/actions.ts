@@ -4,7 +4,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
+import { flushNotifications, logEvent } from "@/lib/notify";
 import { chargeNow, runBillingTick, simulateAuthorization } from "@/lib/billing";
 import { findCustomerByPhone, getOrCreateCompany, getPlan, isUuid } from "@/lib/data";
 import { firstChargeDate, TERMS_VERSION } from "@/lib/format";
@@ -71,6 +72,7 @@ const mandateSchema = z.object({
   phone: phoneSchema,
   preferredHour: z.coerce.number().int().min(6).max(22),
   reminderDays: z.coerce.number().int().min(0).max(7),
+  notifyChannel: z.enum(["whatsapp", "sms", "none"]),
   accept: z.literal("on", { error: "Debes aceptar el mandato digital para continuar" }),
 });
 
@@ -86,10 +88,10 @@ export async function acceptMandate(planId: string, _prev: FormState, formData: 
   const ip = h.get("x-forwarded-for")?.split(",")[0].trim() ?? null;
 
   const { rows: cust } = await query<{ id: string }>(
-    `INSERT INTO customers (name, phone) VALUES ($1, $2)
-     ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name
+    `INSERT INTO customers (name, phone, notify_channel) VALUES ($1, $2, $3)
+     ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, notify_channel = EXCLUDED.notify_channel
      RETURNING id`,
-    [m.name, m.phone],
+    [m.name, m.phone, m.notifyChannel],
   );
   const customerId = cust[0].id;
 
@@ -111,14 +113,14 @@ export async function acceptMandate(planId: string, _prev: FormState, formData: 
     ],
   );
   if (rows[0]) {
-    await query(
-      `INSERT INTO events (mandate_id, type, message) VALUES ($1, 'mandate_accepted', $2)`,
-      [
-        rows[0].id,
+    await logEvent(getPool(), {
+      mandateId: rows[0].id,
+      type: "mandate_accepted",
+      message:
         `Aceptaste el mandato digital de ${plan.company_name} (${plan.name}). ` +
-          `Recibirás una solicitud CoDi en cada fecha de cobro; ningún cargo se hace sin tu autorización.`,
-      ],
-    );
+        `Recibirás una solicitud CoDi en cada fecha de cobro; ningún cargo se hace sin tu autorización.`,
+    });
+    await flushNotifications();
   }
   redirect(`/cliente/${customerId}`);
 }
@@ -194,5 +196,15 @@ export async function updatePreferencesAction(customerId: string, mandateId: str
     parsed.data.preferredHour,
     parsed.data.reminderDays,
   ]);
+  refresh();
+}
+
+const channelSchema = z.enum(["whatsapp", "sms", "none"]);
+
+export async function updateChannelAction(customerId: string, formData: FormData) {
+  if (!isUuid(customerId)) return;
+  const parsed = channelSchema.safeParse(formData.get("notifyChannel"));
+  if (!parsed.success) return;
+  await query(`UPDATE customers SET notify_channel = $2 WHERE id = $1`, [customerId, parsed.data]);
   refresh();
 }
