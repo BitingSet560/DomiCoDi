@@ -10,7 +10,7 @@ import {
 } from "@/app/actions";
 import { AutoRefresh, SubmitButton } from "@/components/client";
 import { Badge, btn, Card, CardTitle, Skeleton } from "@/components/ui";
-import { isMockMode } from "@/lib/codi";
+import { isMockTransaction } from "@/lib/codi";
 import { getCustomer, getCustomerCharges, getCustomerEvents, getCustomerMandates } from "@/lib/data";
 import {
   CHARGE_STATUS,
@@ -52,7 +52,6 @@ async function Panel({ params }: { params: Promise<{ id: string }> }) {
     getCustomerEvents(id),
   ]);
   const requested = charges.filter((c) => c.status === "requested");
-  const mock = isMockMode();
   const active = mandates.filter((m) => m.status === "active");
   const monthly = active.reduce(
     (sum, m) => sum + m.amount * (m.frequency === "monthly" ? 1 : m.frequency === "biweekly" ? 26 / 12 : 52 / 12),
@@ -107,7 +106,7 @@ async function Panel({ params }: { params: Promise<{ id: string }> }) {
               {c.concept} · vence {c.expires_at ? formatDateTime(c.expires_at) : "pronto"} · intento {c.attempts}
             </p>
           </div>
-          {mock ? (
+          {isMockTransaction(c.pey_transaction_id) ? (
             <form action={authorizeAction.bind(null, customer.id, c.id)}>
               <SubmitButton className={btn.primary} pending="Autorizando…">
                 Autorizar en mi banco (simulado)

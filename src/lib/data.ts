@@ -182,6 +182,7 @@ export type ChargeRow = {
   requested_at: Date | null;
   expires_at: Date | null;
   paid_at: Date | null;
+  pey_transaction_id: string | null;
   plan_name: string;
   company_name: string;
   concept: string;
@@ -190,7 +191,7 @@ export type ChargeRow = {
 export async function getCustomerCharges(customerId: string, limit = 20): Promise<ChargeRow[]> {
   const { rows } = await query<ChargeRow>(
     `SELECT ch.id, ch.mandate_id, ch.due_date, ch.amount, ch.status, ch.attempts, ch.next_attempt_at,
-            ch.requested_at, ch.expires_at, ch.paid_at, p.name AS plan_name, co.name AS company_name, p.concept
+            ch.requested_at, ch.expires_at, ch.paid_at, ch.pey_transaction_id, p.name AS plan_name, co.name AS company_name, p.concept
        FROM charges ch
        JOIN mandates m ON m.id = ch.mandate_id
        JOIN plans p ON p.id = m.plan_id

@@ -1,15 +1,15 @@
 import type { PoolClient } from "pg";
 import { query } from "./db";
 
-// Eventos + avisos por WhatsApp / SMS vía Twilio.
+// Eventos + avisos por WhatsApp (Twilio) y SMS (Infobip o Twilio).
 //
 // Cada evento importante (recordatorio, solicitud CoDi enviada, pago, reintento) se guarda
 // en `events` con notify_status = 'pending'. `flushNotifications()` los envía después de
 // confirmar la transacción, así un fallo de Twilio nunca rompe la cobranza. Lo llaman el
 // tick de cada minuto y las acciones del usuario (para que el aviso llegue al instante).
 //
-// Sin TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN corre en modo simulación: no envía nada y
-// marca el aviso como "simulated" (se ve en el panel del cliente).
+// Si el canal no tiene proveedor configurado (o NOTIFY_MODE=mock) corre en simulación: no
+// envía nada y marca el aviso como "simulated" (se ve en el panel del cliente).
 
 export type Channel = "whatsapp" | "sms";
 
@@ -36,8 +36,21 @@ export async function logEvent(
   );
 }
 
-export function isNotifySimulated(): boolean {
-  return process.env.NOTIFY_MODE === "mock" || !process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN;
+type Sender = (channel: Channel, phone: string, body: string) => Promise<string>;
+
+/**
+ * Proveedor para cada canal, o null si se simula.
+ * - WhatsApp: Twilio (sandbox o remitente propio).
+ * - SMS: SMS_PROVIDER=infobip | twilio. Si no se indica, Infobip cuando hay INFOBIP_API_KEY.
+ */
+function senderFor(channel: Channel): Sender | null {
+  if (process.env.NOTIFY_MODE === "mock") return null;
+  const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
+  if (channel === "whatsapp") return twilioReady ? sendTwilio : null;
+
+  const provider = process.env.SMS_PROVIDER ?? (process.env.INFOBIP_API_KEY ? "infobip" : "twilio");
+  if (provider === "infobip") return process.env.INFOBIP_API_KEY && process.env.INFOBIP_BASE_URL ? sendInfobip : null;
+  return twilioReady ? sendTwilio : null;
 }
 
 /** Celular mexicano de 10 dígitos a E.164. */
@@ -88,6 +101,58 @@ async function sendTwilio(channel: Channel, phone: string, body: string): Promis
   return data?.sid ?? "";
 }
 
+/**
+ * SMS vía Infobip (API SMS v2, /sms/2/text/advanced).
+ * Con cuenta de prueba solo llega a los números verificados y usa el remitente de prueba.
+ */
+async function sendInfobip(_channel: Channel, phone: string, body: string): Promise<string> {
+  const base = process.env.INFOBIP_BASE_URL!.trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const message: Record<string, unknown> = {
+    destinations: [{ to: `52${phone}` }],
+    text: toGsm(body),
+  };
+  if (process.env.INFOBIP_SENDER) message.from = process.env.INFOBIP_SENDER;
+
+  const res = await fetch(`https://${base}/sms/2/text/advanced`, {
+    method: "POST",
+    headers: {
+      Authorization: `App ${process.env.INFOBIP_API_KEY}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ messages: [message] }),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => null)) as {
+    messages?: { messageId?: string; status?: { groupName?: string; name?: string; description?: string } }[];
+    requestError?: { serviceException?: { messageId?: string; text?: string } };
+  } | null;
+
+  if (!res.ok) {
+    const detail = data?.requestError?.serviceException?.text ?? res.statusText;
+    throw new NotifyError(`Infobip ${res.status}: ${detail}`, res.status >= 500 || res.status === 429);
+  }
+  const m = data?.messages?.[0];
+  // Infobip responde 200 aunque rechace el destino (p. ej. número no verificado en la prueba).
+  if (m?.status?.groupName === "REJECTED") {
+    throw new NotifyError(`Infobip rechazó el mensaje: ${m.status.name} - ${m.status.description ?? ""}`.trim(), false);
+  }
+  return m?.messageId ?? "";
+}
+
+/**
+ * Quita acentos (menos la ñ) y símbolos fuera de GSM-7: así cada SMS rinde 160 caracteres
+ * en lugar de 70 y gasta menos créditos.
+ */
+function toGsm(text: string): string {
+  return text
+    .replace(/ñ/g, "\u0000").replace(/Ñ/g, "\u0001")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/\u0000/g, "ñ").replace(/\u0001/g, "Ñ")
+    .replace(/·/g, "-")
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+}
+
 function buildBody(company: string, message: string, customerId: string): string {
   const base = process.env.APP_URL?.replace(/\/$/, "");
   const link = base ? `\n\nTus compromisos: ${base}/cliente/${customerId}` : "";
@@ -124,7 +189,8 @@ export async function flushNotifications(limit = 20): Promise<number> {
       continue;
     }
     const body = buildBody(ev.company, ev.message, ev.customer_id);
-    if (isNotifySimulated()) {
+    const send = senderFor(ev.channel);
+    if (!send) {
       console.log(`[notify] (simulado) ${ev.channel} a ${ev.phone}: ${body.replace(/\n/g, " | ")}`);
       await query(
         `UPDATE events SET notify_status = 'simulated', notify_channel = $2, notified_at = now() WHERE id = $1`,
@@ -133,7 +199,7 @@ export async function flushNotifications(limit = 20): Promise<number> {
       continue;
     }
     try {
-      const providerId = await sendTwilio(ev.channel, ev.phone, body);
+      const providerId = await send(ev.channel, ev.phone, body);
       await query(
         `UPDATE events SET notify_status = 'sent', notify_channel = $2, provider_message_id = $3,
                            notified_at = now(), notify_error = NULL

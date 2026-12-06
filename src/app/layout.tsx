@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
-import { isMockMode } from "@/lib/codi";
+import { paymentModeLabel } from "@/lib/codi";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -21,16 +21,17 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
-  const mock = isMockMode();
+  const mode = paymentModeLabel();
   return (
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-900">
-        {mock && (
-          <div className="bg-amber-100 px-4 py-1.5 text-center text-xs text-amber-900">
-            Modo simulación: las solicitudes CoDi no se envían a un banco real. Configura <code>PEY_API_KEY</code> para
-            usar Pey.
-          </div>
-        )}
+        <div
+          className={`px-4 py-1.5 text-center text-xs ${
+            mode.live ? "bg-emerald-700 text-white" : "bg-amber-100 text-amber-900"
+          }`}
+        >
+          {mode.text}
+        </div>
         <header className="border-b border-slate-200 bg-white">
           <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
             <Link href="/" className="flex items-center gap-2 font-semibold">

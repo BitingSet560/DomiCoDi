@@ -1,7 +1,7 @@
 import { getPool, query, withTransaction } from "./db";
 import { PeyError } from "./pey";
 import { flushNotifications, logEvent } from "./notify";
-import { checkPaid, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
+import { checkPaid, isMockTransaction, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
 import { formatDate, formatDateTime, formatHour, formatMoney, TZ, todayMx } from "./format";
 
 // Motor de cobranza. Lo ejecuta cada minuto el job `billing-tick` (pg-boss) y
@@ -335,6 +335,12 @@ export async function chargeNow(mandateId: string): Promise<void> {
 
 /** Simulación de la app bancaria: el cliente autoriza la solicitud CoDi pendiente. */
 export async function simulateAuthorization(chargeId: string): Promise<boolean> {
+  // Un cobro real de Pey solo se marca pagado cuando Pey lo confirma, nunca con este botón.
+  const { rows } = await query<{ pey_transaction_id: string | null }>(
+    `SELECT pey_transaction_id FROM charges WHERE id = $1`,
+    [chargeId],
+  );
+  if (!rows[0] || !isMockTransaction(rows[0].pey_transaction_id)) return false;
   const paid = await markChargePaid(chargeId, new Date());
   await flushNotifications();
   return paid;
