@@ -18,14 +18,22 @@ export type Plan = {
   mandates_active: number;
 };
 
-/** El MVP trabaja con una sola empresa de demostración. */
-export async function getOrCreateCompany(): Promise<Company> {
-  const { rows } = await query<Company>(`SELECT id, name FROM companies ORDER BY created_at LIMIT 1`);
-  if (rows[0]) return rows[0];
-  const created = await query<Company>(
-    `INSERT INTO companies (name) VALUES ('Gimnasio Pulso') RETURNING id, name`,
+export type CompanyAccount = Company & {
+  legal_name: string | null;
+  rfc: string | null;
+  clabe: string | null;
+  pey_bank_account_id: string | null;
+  pey_codi_status: "PENDING" | "PROCESSING" | "ACTIVE" | "ERROR" | null;
+  pey_account_error: string | null;
+};
+
+export async function getCompany(id: string): Promise<CompanyAccount | null> {
+  const { rows } = await query<CompanyAccount>(
+    `SELECT id, name, legal_name, rfc, clabe, pey_bank_account_id, pey_codi_status, pey_account_error
+       FROM companies WHERE id = $1`,
+    [id],
   );
-  return created.rows[0];
+  return rows[0] ?? null;
 }
 
 const PLAN_SELECT = `
@@ -150,16 +158,22 @@ export async function getCompanyActivity(companyId: string, limit = 12): Promise
   return rows;
 }
 
-export type Customer = { id: string; name: string; phone: string; notify_channel: "whatsapp" | "sms" | "none" };
+export type Customer = {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  notify_channel: "whatsapp" | "sms" | "none";
+};
 
 export async function getCustomer(id: string): Promise<Customer | null> {
   if (!isUuid(id)) return null;
-  const { rows } = await query<Customer>(`SELECT id, name, phone, notify_channel FROM customers WHERE id = $1`, [id]);
+  const { rows } = await query<Customer>(`SELECT id, name, phone, email, notify_channel FROM customers WHERE id = $1`, [id]);
   return rows[0] ?? null;
 }
 
 export async function findCustomerByPhone(phone: string): Promise<Customer | null> {
-  const { rows } = await query<Customer>(`SELECT id, name, phone, notify_channel FROM customers WHERE phone = $1`, [phone]);
+  const { rows } = await query<Customer>(`SELECT id, name, phone, email, notify_channel FROM customers WHERE phone = $1`, [phone]);
   return rows[0] ?? null;
 }
 

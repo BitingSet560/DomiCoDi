@@ -80,7 +80,7 @@ export const CHARGE_STATUS: Record<string, { label: string; tone: string }> = {
   scheduled: { label: "Programado", tone: "bg-slate-100 text-slate-700" },
   requesting: { label: "Enviando", tone: "bg-sky-100 text-sky-800" },
   requested: { label: "Esperando autorización", tone: "bg-amber-100 text-amber-800" },
-  paid: { label: "Pagado", tone: "bg-emerald-100 text-emerald-800" },
+  paid: { label: "Pagado", tone: "bg-brand-100 text-brand-800" },
   failed: { label: "No autorizado", tone: "bg-rose-100 text-rose-800" },
   cancelled: { label: "Cancelado", tone: "bg-slate-100 text-slate-500" },
 };
@@ -95,7 +95,7 @@ export function notifyLabel(status: string | null, channel: string | null): { la
     case "sending":
       return { label: `Enviando ${ch}…`, tone: "bg-sky-100 text-sky-800" };
     case "sent":
-      return { label: `${ch} enviado`, tone: "bg-emerald-100 text-emerald-800" };
+      return { label: `${ch} enviado`, tone: "bg-brand-100 text-brand-800" };
     case "simulated":
       return { label: `${ch} (simulado)`, tone: "bg-slate-200 text-slate-700" };
     case "failed":
@@ -106,7 +106,7 @@ export function notifyLabel(status: string | null, channel: string | null): { la
 }
 
 export const MANDATE_STATUS: Record<string, { label: string; tone: string }> = {
-  active: { label: "Activo", tone: "bg-emerald-100 text-emerald-800" },
+  active: { label: "Activo", tone: "bg-brand-100 text-brand-800" },
   paused: { label: "En pausa", tone: "bg-amber-100 text-amber-800" },
   cancelled: { label: "Cancelado", tone: "bg-slate-100 text-slate-500" },
 };

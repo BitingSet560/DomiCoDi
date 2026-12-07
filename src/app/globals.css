@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/* Paleta "brand": el morado del logo (#400468) con el magenta de "Codi" (#880181). */
+@theme {
+  --color-brand-50: #f8f0fb;
+  --color-brand-100: #f0def6;
+  --color-brand-200: #e0bdec;
+  --color-brand-300: #c98fdc;
+  --color-brand-400: #ac5cc6;
+  --color-brand-500: #8f2fae;
+  --color-brand-600: #6f1694;
+  --color-brand-700: #580d7e;
+  --color-brand-800: #470770;
+  --color-brand-900: #400468;
+  --color-magenta: #880181;
+}
+
+
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
@@ -18,3 +34,4 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
+

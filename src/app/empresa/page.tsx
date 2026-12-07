@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { payoutSummary } from "./payout-status";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { chargeNowAction, runTickAction, seedDemoAction } from "@/app/actions";
 import { AutoRefresh, SubmitButton } from "@/components/client";
 import { Badge, btn, Card, CardTitle, Skeleton, Stat } from "@/components/ui";
-import { getCompanyActivity, getCompanyMandates, getKpis, getOrCreateCompany, getPlans } from "@/lib/data";
+import { requireCompany } from "@/lib/auth";
+import { getCompany, getCompanyActivity, getCompanyMandates, getKpis, getPlans } from "@/lib/data";
 import {
   CHARGE_STATUS,
   formatDate,
@@ -34,7 +36,9 @@ export default function EmpresaPage() {
 
 async function Dashboard() {
   await connection();
-  const company = await getOrCreateCompany();
+  const session = await requireCompany();
+  const company = await getCompany(session.companyId);
+  if (!company) return null;
   const [kpis, plans, mandates, activity] = await Promise.all([
     getKpis(company.id),
     getPlans(company.id),
@@ -49,8 +53,19 @@ async function Dashboard() {
       <AutoRefresh seconds={6} />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm text-slate-500">Panel de empresa</p>
+          <p className="text-sm text-slate-500">Panel de empresa · {session.userName}</p>
           <h1 className="text-2xl font-bold">{company.name}</h1>
+          <p className="mt-1 text-xs text-slate-500">
+            {payoutSummary(company)}
+            {" · "}
+            <Link href="/empresa/cuenta" className="font-medium text-brand-700 hover:underline">
+              Datos de cobro
+            </Link>
+            {" · "}
+            <Link href="/empresa/reportes" className="font-medium text-brand-700 hover:underline">
+              Reportes
+            </Link>
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {plans.length === 0 && (
@@ -117,9 +132,7 @@ async function Dashboard() {
                       return (
                         <tr key={m.id} className="border-b border-slate-100 last:border-0">
                           <td className="px-5 py-3">
-                            <Link href={`/cliente/${m.customer_id}`} className="font-medium hover:underline">
-                              {m.customer_name}
-                            </Link>
+                            <p className="font-medium">{m.customer_name}</p>
                             <p className="text-xs text-slate-500">{m.phone}</p>
                           </td>
                           <td className="px-2 py-3">
@@ -162,7 +175,7 @@ async function Dashboard() {
               <ul className="space-y-3">
                 {activity.map((e) => (
                   <li key={e.id} className="flex gap-3 text-sm">
-                    <span className="mt-1.5 size-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-500" />
                     <div>
                       <p>
                         <span className="font-medium">{e.customer_name}</span>{" "}
@@ -189,7 +202,7 @@ async function Dashboard() {
                   <li key={p.id}>
                     <Link
                       href={`/empresa/planes/${p.id}`}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:border-emerald-400"
+                      className="flex items-center justify-between rounded-xl border border-slate-200 p-3 hover:border-brand-400"
                     >
                       <div>
                         <p className="font-medium">{p.name}</p>

@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import QRCode from "qrcode";
 import { btn, Card, Skeleton } from "@/components/ui";
+import { requireCompany } from "@/lib/auth";
 import { getPlan } from "@/lib/data";
 import { formatMoney, frequencyLabel } from "@/lib/format";
 
@@ -28,8 +29,9 @@ async function baseUrl(): Promise<string> {
 async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
   await connection();
   const { id } = await params;
+  const session = await requireCompany();
   const plan = await getPlan(id);
-  if (!plan) notFound();
+  if (!plan || plan.company_id !== session.companyId) notFound();
 
   const url = `${await baseUrl()}/alta/${plan.id}`;
   const qr = await QRCode.toDataURL(url, { width: 640, margin: 1, color: { dark: "#064e3b" } });
@@ -41,7 +43,7 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
       </Link>
       <Card className="grid gap-6 p-8 md:grid-cols-2 md:items-center">
         <div className="space-y-4">
-          <p className="text-sm font-medium text-emerald-700">{plan.company_name}</p>
+          <p className="text-sm font-medium text-brand-700">{plan.company_name}</p>
           <h1 className="text-3xl font-bold">{plan.name}</h1>
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between border-b border-slate-100 pb-2">

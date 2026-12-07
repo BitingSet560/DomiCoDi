@@ -14,7 +14,7 @@ export default function Home() {
     <div className="space-y-12">
       <section className="grid gap-8 py-6 md:grid-cols-2 md:items-center">
         <div>
-          <p className="mb-3 inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+          <p className="mb-3 inline-block rounded-full bg-brand-100 px-3 py-1 text-xs font-semibold text-brand-800">
             Domiciliación asistida por CoDi
           </p>
           <h1 className="text-4xl font-bold tracking-tight text-slate-900 md:text-5xl">
@@ -25,8 +25,8 @@ export default function Home() {
             débitos sin permiso para las personas.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link href="/empresa" className={btn.primary}>
-              Soy empresa
+            <Link href="/empresa/registro" className={btn.primary}>
+              Registrar mi empresa
             </Link>
             <Link href="/cliente" className={btn.secondary}>
               Ver mis compromisos
@@ -53,7 +53,7 @@ export default function Home() {
         <ol className="grid gap-3 md:grid-cols-5">
           {steps.map((s, i) => (
             <li key={s.t} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <span className="grid size-7 place-items-center rounded-full bg-emerald-600 text-xs font-bold text-white">
+              <span className="grid size-7 place-items-center rounded-full bg-brand-600 text-xs font-bold text-white">
                 {i + 1}
               </span>
               <p className="mt-3 font-semibold text-slate-900">{s.t}</p>

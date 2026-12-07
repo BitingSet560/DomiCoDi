@@ -1,5 +1,6 @@
 import { getPool, query, withTransaction } from "./db";
 import { PeyError } from "./pey";
+import { syncPayoutAccounts } from "./payout";
 import { flushNotifications, logEvent } from "./notify";
 import { checkPaid, isMockTransaction, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
 import { formatDate, formatDateTime, formatHour, formatMoney, TZ, todayMx } from "./format";
@@ -179,8 +180,10 @@ async function requestCharge(chargeId: string): Promise<void> {
     phone: string;
     concept: string;
     company: string;
+    pey_bank_account_id: string | null;
   }>(
-    `SELECT ch.mandate_id, ch.amount, ch.attempts, cu.phone, p.concept, co.name AS company
+    `SELECT ch.mandate_id, ch.amount, ch.attempts, cu.phone, p.concept, co.name AS company,
+            CASE WHEN co.pey_codi_status = 'ACTIVE' THEN co.pey_bank_account_id END AS pey_bank_account_id
        FROM charges ch
        JOIN mandates m ON m.id = ch.mandate_id
        JOIN plans p ON p.id = m.plan_id
@@ -198,6 +201,8 @@ async function requestCharge(chargeId: string): Promise<void> {
       phoneNumber: c.phone,
       concept: c.concept.slice(0, 40),
       expirationSeconds: REQUEST_EXPIRATION_SECONDS,
+      // Cada empresa cobra a su CLABE registrada en Pey (ya activa); si no, a la ligada a la API key.
+      bankAccountId: c.pey_bank_account_id ?? undefined,
       metadata: { chargeId, mandateId: c.mandate_id },
     });
     await withTransaction(async (db) => {
@@ -350,6 +355,7 @@ export async function runBillingTick(): Promise<void> {
   const created = await generateDueCharges();
   const reminders = await sendReminders();
   await syncRequestedCharges();
+  await syncPayoutAccounts();
   const sent = await dispatchDueCharges();
   const notified = await flushNotifications();
   if (created || reminders || sent || notified) {

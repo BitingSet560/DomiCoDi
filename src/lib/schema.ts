@@ -95,6 +95,58 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS notify_attempts int NOT NULL DEFAULT
 ALTER TABLE events ADD COLUMN IF NOT EXISTS provider_message_id text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS notified_at timestamptz;
 CREATE INDEX IF NOT EXISTS events_notify_pending_idx ON events (created_at) WHERE notify_status = 'pending';
+
+-- Cuentas (v3). Empresas: correo + contraseña. Clientes: celular + OTP (sin contraseña).
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS legal_name text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS rfc text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS clabe text;
+-- Cuenta de Pey donde se depositan los cobros CoDi de esta empresa (bankAccountId).
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS pey_bank_account_id text;
+-- Estado de la CLABE registrada en Pey (POST /bank-account): PENDING, PROCESSING, ACTIVE, ERROR.
+-- Los cobros solo usan la cuenta de la empresa cuando está ACTIVE.
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS pey_codi_status text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS pey_account_error text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS pey_account_clabe text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS pey_synced_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS company_users (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id     uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name           text NOT NULL,
+  email          text NOT NULL UNIQUE,
+  password_hash  text NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  last_login_at  timestamptz
+);
+
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone_verified_at timestamptz;
+
+-- id = sha256 del token de la cookie (el token en claro nunca se guarda).
+CREATE TABLE IF NOT EXISTS sessions (
+  id               text PRIMARY KEY,
+  role             text NOT NULL CHECK (role IN ('company','customer')),
+  company_user_id  uuid REFERENCES company_users(id) ON DELETE CASCADE,
+  customer_id      uuid REFERENCES customers(id) ON DELETE CASCADE,
+  expires_at       timestamptz NOT NULL,
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS otp_codes (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  phone        text NOT NULL,
+  purpose      text NOT NULL CHECK (purpose IN ('login','mandate')),
+  code_hash    text NOT NULL,
+  context      jsonb NOT NULL DEFAULT '{}'::jsonb,
+  attempts     int NOT NULL DEFAULT 0,
+  expires_at   timestamptz NOT NULL,
+  consumed_at  timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS otp_phone_idx ON otp_codes (phone, created_at DESC);
+
+-- Evidencia de la autorización: el mandato se firmó con un OTP enviado al celular.
+ALTER TABLE mandates ADD COLUMN IF NOT EXISTS otp_verified_at timestamptz;
 `;
 
 export async function ensureSchema(): Promise<void> {

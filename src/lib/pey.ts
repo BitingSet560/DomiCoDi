@@ -117,3 +117,40 @@ export function getTransaction(id: string): Promise<PeyTransaction> {
     method: "GET",
   });
 }
+
+// ---------- POST /bank-account: registra una CLABE para recibir cobros CoDi ----------
+
+export type CodiStatus = "PENDING" | "PROCESSING" | "ACTIVE" | "ERROR";
+
+export type BankAccountInput = {
+  /** Nombre corto para identificarla. */
+  alias: string;
+  /** Nombre legal del titular de la cuenta (persona o empresa). */
+  name: string;
+  /** 18 dígitos; el banco debe tener CoDi habilitado. */
+  clabe: string;
+  entity: "BUSINESS" | "PERSON";
+  /** RFC: 12 caracteres para empresa, 13 para persona. */
+  taxId?: string;
+};
+
+export type BankAccount = {
+  id: string;
+  alias?: string;
+  name?: string;
+  clabe?: string;
+  entity?: "BUSINESS" | "PERSON";
+  taxId?: string;
+  codiStatus: CodiStatus;
+  /** Solo cuando codiStatus es ERROR. */
+  errorMessage?: string;
+};
+
+/** Pey la da de alta ante Banxico; puede tardar hasta 5 días hábiles en quedar ACTIVE. */
+export function createBankAccount(input: BankAccountInput): Promise<BankAccount> {
+  return peyFetch<BankAccount>("/bank-account", { method: "POST", body: input });
+}
+
+export function getBankAccount(id: string): Promise<BankAccount> {
+  return peyFetch<BankAccount>(`/bank-account/${encodeURIComponent(id)}`, { method: "GET" });
+}

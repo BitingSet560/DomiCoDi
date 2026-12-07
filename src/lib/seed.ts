@@ -1,9 +1,9 @@
 import { withTransaction } from "./db";
-import { getOrCreateCompany } from "./data";
 import { firstChargeDate, formatMoney, TERMS_VERSION, todayMx, TZ } from "./format";
 
 // Datos de ejemplo para la demo: planes, clientes con mandatos y un historial de cobros
-// para que los KPIs tengan números desde el primer momento. Es idempotente por teléfono.
+// para que los KPIs tengan números desde el primer momento. Solo corre si la empresa aún no
+// tiene planes. Los clientes de ejemplo se comparten entre empresas (mismo celular).
 
 const CUSTOMERS = [
   { name: "María López", phone: "5512345678", hour: 9, history: ["paid:1:9", "paid:1:10", "paid:1:9"] },
@@ -13,10 +13,9 @@ const CUSTOMERS = [
   { name: "Sofía Martínez", phone: "5556789012", hour: 21, history: ["paid:3:21", "paid:2:21"] },
 ];
 
-export async function seedDemo(): Promise<void> {
-  const company = await getOrCreateCompany();
+export async function seedDemo(companyId: string): Promise<void> {
   await withTransaction(async (db) => {
-    const existing = await db.query(`SELECT 1 FROM customers WHERE phone = $1`, [CUSTOMERS[0].phone]);
+    const existing = await db.query(`SELECT 1 FROM plans WHERE company_id = $1`, [companyId]);
     if (existing.rowCount) return;
 
     const plans = await db.query<{ id: string; amount: number; frequency: "monthly" | "weekly"; charge_day: number }>(
@@ -24,14 +23,15 @@ export async function seedDemo(): Promise<void> {
          ($1, 'Membresía mensual', 'Membresia Gimnasio Pulso', 599, 'monthly', 5),
          ($1, 'Clases de natación', 'Natacion Gimnasio Pulso', 280, 'weekly', 1)
        RETURNING id, amount, frequency, charge_day`,
-      [company.id],
+      [companyId],
     );
 
     for (const [i, c] of CUSTOMERS.entries()) {
       const plan = plans.rows[i % 2 === 0 ? 0 : 1];
       const cust = await db.query<{ id: string }>(
         // Teléfonos ficticios: sin avisos reales para no mandar mensajes a desconocidos.
-        `INSERT INTO customers (name, phone, notify_channel) VALUES ($1, $2, 'none') RETURNING id`,
+        `INSERT INTO customers (name, phone, notify_channel) VALUES ($1, $2, 'none')
+         ON CONFLICT (phone) DO UPDATE SET name = customers.name RETURNING id`,
         [c.name, c.phone],
       );
       const step = plan.frequency === "monthly" ? "1 month" : "7 days";
