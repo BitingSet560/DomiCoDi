@@ -9,17 +9,33 @@ import { flushNotifications, logEvent } from "@/lib/notify";
 import { chargeNow, runBillingTick, simulateAuthorization } from "@/lib/billing";
 import { createSession, getSession, requireCompany, requireCustomer } from "@/lib/auth";
 import { getPlan, isUuid } from "@/lib/data";
-import { firstChargeDate, formatMoney, frequencyLabel, TERMS_VERSION } from "@/lib/format";
+import { formatDate, formatMoney, frequencyLabel, planFirstChargeDate, TERMS_VERSION, todayMx, validityLabel } from "@/lib/format";
 import { CHANNEL_LABEL, OtpError, requestOtp, verifyOtp } from "@/lib/otp";
 import { maskPhone, phoneSchema } from "@/lib/validation";
 import { seedDemo } from "@/lib/seed";
+import { buildReason, cancelMandate } from "@/lib/mandates";
 
 // Cada acción verifica la sesión: las de empresa solo tocan datos de SU empresa y las del
 // cliente solo SUS mandatos. Los ids que llegan del formulario nunca se usan sin esa verificación.
 
-export type FormState = { error?: string } | undefined;
+export type FormState = { error?: string; ok?: string } | undefined;
 
 // ---------- Empresa ----------
+
+/** Fecha opcional "YYYY-MM-DD" de un <input type="date">; vacío = sin límite. */
+const optionalDate = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida").optional(),
+);
+
+function checkValidity(v: { validFrom?: string; validUntil?: string }, ctx: z.RefinementCtx) {
+  if (v.validFrom && v.validUntil && v.validUntil < v.validFrom) {
+    ctx.addIssue({ code: "custom", message: "La fecha de fin debe ser posterior a la de inicio", path: ["validUntil"] });
+  }
+  if (v.validUntil && v.validUntil < todayMx()) {
+    ctx.addIssue({ code: "custom", message: "La fecha de fin ya pasó", path: ["validUntil"] });
+  }
+}
 
 const planSchema = z
   .object({
@@ -28,11 +44,16 @@ const planSchema = z
     amount: z.coerce.number().positive("El monto debe ser mayor a 0").max(1_000_000),
     frequency: z.enum(["weekly", "biweekly", "monthly"]),
     chargeDay: z.coerce.number().int().min(1).max(28),
+    validFrom: optionalDate,
+    validUntil: optionalDate,
   })
   .refine((p) => p.frequency === "monthly" || p.chargeDay <= 7, {
     message: "Elige un día de la semana",
     path: ["chargeDay"],
-  });
+  })
+  .superRefine(checkValidity);
+
+const validitySchema = z.object({ validFrom: optionalDate, validUntil: optionalDate }).superRefine(checkValidity);
 
 export async function createPlan(_prev: FormState, formData: FormData): Promise<FormState> {
   const session = await requireCompany();
@@ -40,11 +61,27 @@ export async function createPlan(_prev: FormState, formData: FormData): Promise<
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const p = parsed.data;
   const { rows } = await query<{ id: string }>(
-    `INSERT INTO plans (company_id, name, concept, amount, frequency, charge_day)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-    [session.companyId, p.name, p.concept, p.amount, p.frequency, p.chargeDay],
+    `INSERT INTO plans (company_id, name, concept, amount, frequency, charge_day, valid_from, valid_until)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [session.companyId, p.name, p.concept, p.amount, p.frequency, p.chargeDay, p.validFrom ?? null, p.validUntil ?? null],
   );
   redirect(`/empresa/planes/${rows[0].id}`);
+}
+
+/** Cambia la vigencia de un plan. Si se acorta, las domiciliaciones terminan en la nueva fecha. */
+export async function updatePlanValidityAction(planId: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const session = await requireCompany();
+  const plan = isUuid(planId) ? await getPlan(planId) : null;
+  if (!plan || plan.company_id !== session.companyId) return { error: "No encontramos este plan." };
+  const parsed = validitySchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  await query(`UPDATE plans SET valid_from = $2, valid_until = $3 WHERE id = $1`, [
+    planId,
+    parsed.data.validFrom ?? null,
+    parsed.data.validUntil ?? null,
+  ]);
+  refresh();
+  return { ok: `Vigencia guardada: ${validityLabel({ valid_from: parsed.data.validFrom ?? null, valid_until: parsed.data.validUntil ?? null })}.` };
 }
 
 async function companyOwnsMandate(companyId: string, mandateId: string): Promise<boolean> {
@@ -61,6 +98,19 @@ export async function chargeNowAction(mandateId: string): Promise<void> {
   if (!(await companyOwnsMandate(session.companyId, mandateId))) return;
   await chargeNow(mandateId);
   refresh();
+}
+
+export type CancelState = { error?: string } | undefined;
+
+/** La empresa cancela la domiciliación de uno de sus clientes. */
+export async function cancelByCompanyAction(mandateId: string, _prev: CancelState, formData: FormData): Promise<CancelState> {
+  const session = await requireCompany();
+  if (!(await companyOwnsMandate(session.companyId, mandateId))) return { error: "No encontramos esta domiciliación." };
+  const reason = buildReason("company", formData.get("reason"), formData.get("comment"));
+  if (!reason) return { error: "Elige el motivo de la cancelación." };
+  await cancelMandate(mandateId, "company", reason);
+  refresh();
+  return undefined;
 }
 
 export async function runTickAction(): Promise<void> {
@@ -109,6 +159,7 @@ const mandateSchema = z.object({
 export async function startMandate(planId: string, _prev: MandateState, formData: FormData): Promise<MandateState> {
   const plan = await getPlan(planId);
   if (!plan || !plan.active) return { error: "Este plan ya no está disponible" };
+  if (!planFirstChargeDate(plan)) return { error: "Este plan ya terminó su vigencia." };
 
   // Con sesión de cliente, el nombre y el celular salen de su cuenta (ya verificada).
   const session = await getSession();
@@ -123,7 +174,7 @@ export async function startMandate(planId: string, _prev: MandateState, formData
 
   const already = await query(
     `SELECT 1 FROM mandates md JOIN customers c ON c.id = md.customer_id
-      WHERE md.plan_id = $1 AND c.phone = $2 AND md.status <> 'cancelled'`,
+      WHERE md.plan_id = $1 AND c.phone = $2 AND md.status IN ('active', 'paused')`,
     [plan.id, m.phone],
   );
   if (already.rowCount) return { error: "Ese celular ya tiene una domiciliación activa para este plan." };
@@ -179,6 +230,8 @@ export async function confirmMandate(planId: string, prev: MandateState, formDat
   }
   const plan = await getPlan(ctx.planId);
   if (!plan || plan.id !== planId) return { error: "Este plan ya no está disponible" };
+  const firstDate = planFirstChargeDate(plan);
+  if (!firstDate) return { error: "Este plan ya terminó su vigencia." };
 
   const { rows: cust } = await query<{ id: string }>(
     `INSERT INTO customers (name, phone, email, notify_channel, phone_verified_at) VALUES ($1, $2, $3, $4, now())
@@ -195,12 +248,12 @@ export async function confirmMandate(planId: string, prev: MandateState, formDat
     `INSERT INTO mandates (plan_id, customer_id, next_charge_date, preferred_hour, reminder_days_before,
                            terms_version, accepted_ip, accepted_user_agent, otp_verified_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-     ON CONFLICT (plan_id, customer_id) WHERE status <> 'cancelled' DO NOTHING
+     ON CONFLICT (plan_id, customer_id) WHERE status IN ('active', 'paused') DO NOTHING
      RETURNING id`,
     [
       plan.id,
       customerId,
-      firstChargeDate(plan.frequency, plan.charge_day),
+      firstDate,
       ctx.preferredHour,
       ctx.reminderDays,
       TERMS_VERSION,
@@ -214,7 +267,8 @@ export async function confirmMandate(planId: string, prev: MandateState, formDat
       type: "mandate_accepted",
       message:
         `Autorizaste con código de verificación la domiciliación de ${plan.company_name} (${plan.name}). ` +
-        `Recibirás una solicitud CoDi en cada fecha de cobro; ningún cargo se hace sin tu autorización.`,
+        `Recibirás una solicitud CoDi en cada fecha de cobro; ningún cargo se hace sin tu autorización.` +
+        (plan.valid_until ? ` Los cobros terminan el ${formatDate(plan.valid_until)}.` : ""),
     });
     await flushNotifications();
   }
@@ -251,16 +305,26 @@ export async function authorizeAction(chargeId: string): Promise<void> {
   refresh();
 }
 
-export async function setMandateStatusAction(mandateId: string, status: "active" | "paused" | "cancelled"): Promise<void> {
+/** El cliente cancela su propia domiciliación. */
+export async function cancelByCustomerAction(mandateId: string, _prev: CancelState, formData: FormData): Promise<CancelState> {
+  const session = await requireCustomer();
+  if (!(await customerOwnsMandate(session.customerId, mandateId))) return { error: "No encontramos esta domiciliación." };
+  const reason = buildReason("customer", formData.get("reason"), formData.get("comment"));
+  if (!reason) return { error: "Cuéntanos el motivo de la cancelación." };
+  await cancelMandate(mandateId, "customer", reason);
+  refresh();
+  return undefined;
+}
+
+export async function setMandateStatusAction(mandateId: string, status: "active" | "paused"): Promise<void> {
   const session = await requireCustomer();
   if (!(await customerOwnsMandate(session.customerId, mandateId))) return;
   const messages = {
     active: "Reactivaste tus cobros programados.",
     paused: "Pausaste tus cobros programados. No recibirás solicitudes hasta que los reactives.",
-    cancelled: "Cancelaste el mandato. No recibirás más solicitudes de cobro.",
   };
-  await query(`UPDATE mandates SET status = $2 WHERE id = $1 AND status <> 'cancelled'`, [mandateId, status]);
-  if (status !== "active") {
+  await query(`UPDATE mandates SET status = $2 WHERE id = $1 AND status IN ('active', 'paused')`, [mandateId, status]);
+  if (status === "paused") {
     await query(
       `UPDATE charges SET status = 'cancelled', next_attempt_at = NULL
         WHERE mandate_id = $1 AND status = 'scheduled'`,

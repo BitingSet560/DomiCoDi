@@ -46,7 +46,7 @@ const MONTH_CHARGES_SQL = `
     JOIN plans p ON p.id = m.plan_id
     JOIN customers cu ON cu.id = m.customer_id
     CROSS JOIN LATERAL generate_series(
-      m.next_charge_date::timestamp, ($3::date - 1)::timestamp,
+      m.next_charge_date::timestamp, least($3::date - 1, coalesce(p.valid_until, $3::date - 1))::timestamp,
       CASE p.frequency WHEN 'weekly' THEN interval '7 days' WHEN 'biweekly' THEN interval '14 days'
                        ELSE interval '1 month' END) AS d
    WHERE p.company_id = $1 AND m.status = 'active' AND d >= $2::date`;
@@ -75,7 +75,7 @@ export async function getMonthCharges(companyId: string, m: ReportMonth): Promis
 export type Totals = Record<StatusBucket, { count: number; amount: number }>;
 
 export type CompanyReport = {
-  subscriptions: { active: number; paused: number; cancelled: number };
+  subscriptions: { active: number; paused: number; cancelled: number; completed: number };
   totals: Totals;
   expected: number;
   /** Pagados / (pagados + no cobrados). null si aún no hay cobros cerrados. */
@@ -91,7 +91,7 @@ export type CompanyReport = {
 export async function getCompanyReport(companyId: string, m: ReportMonth): Promise<CompanyReport> {
   const [charges, subs] = await Promise.all([
     getMonthCharges(companyId, m),
-    query<{ status: "active" | "paused" | "cancelled"; n: number }>(
+    query<{ status: "active" | "paused" | "cancelled" | "completed"; n: number }>(
       `SELECT m.status, count(*)::int AS n FROM mandates m JOIN plans p ON p.id = m.plan_id
         WHERE p.company_id = $1 GROUP BY m.status`,
       [companyId],
@@ -128,7 +128,7 @@ export async function getCompanyReport(companyId: string, m: ReportMonth): Promi
   const closed = totals.paid.count + totals.failed.count;
   const sub = Object.fromEntries(subs.rows.map((r) => [r.status, r.n]));
   return {
-    subscriptions: { active: sub.active ?? 0, paused: sub.paused ?? 0, cancelled: sub.cancelled ?? 0 },
+    subscriptions: { active: sub.active ?? 0, paused: sub.paused ?? 0, cancelled: sub.cancelled ?? 0, completed: sub.completed ?? 0 },
     totals,
     expected,
     successRate: closed ? totals.paid.count / closed : null,
@@ -151,6 +151,9 @@ export type SubscriptionRow = {
   paid_amount: number;
   failed_count: number;
   pending_count: number;
+  cancelled_at: Date | null;
+  cancelled_by: "customer" | "company" | null;
+  cancel_reason: string | null;
 };
 
 /** Todas las suscripciones (mandatos) de la empresa con su historial de cobros. */
@@ -158,6 +161,7 @@ export async function getSubscriptions(companyId: string): Promise<SubscriptionR
   const { rows } = await query<SubscriptionRow>(
     `SELECT cu.name AS customer_name, cu.phone, p.name AS plan_name, p.amount::float AS amount, p.frequency,
             m.status, m.next_charge_date::text AS next_charge_date, m.accepted_at,
+            m.cancelled_at, m.cancelled_by, m.cancel_reason,
             count(*) FILTER (WHERE ch.status = 'paid')::int AS paid_count,
             coalesce(sum(ch.amount) FILTER (WHERE ch.status = 'paid'), 0)::float AS paid_amount,
             count(*) FILTER (WHERE ch.status = 'failed')::int AS failed_count,
@@ -168,7 +172,7 @@ export async function getSubscriptions(companyId: string): Promise<SubscriptionR
        LEFT JOIN charges ch ON ch.mandate_id = m.id
       WHERE p.company_id = $1
       GROUP BY m.id, cu.name, cu.phone, p.name, p.amount, p.frequency
-      ORDER BY CASE m.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, cu.name`,
+      ORDER BY CASE m.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, cu.name`,
     [companyId],
   );
   return rows;

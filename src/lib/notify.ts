@@ -16,6 +16,8 @@ export type Channel = "whatsapp" | "sms";
 /** Tipos de evento que generan un mensaje al cliente. */
 const NOTIFY_TYPES = new Set([
   "mandate_accepted",
+  "mandate_cancelled",
+  "mandate_completed",
   "reminder",
   "push_sent",
   "charge_expired",

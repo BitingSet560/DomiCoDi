@@ -64,6 +64,9 @@ export async function GET(request: Request) {
         "No cobrados",
         "Pendientes",
         "Tasa de éxito",
+        "Cancelado por",
+        "Fecha de cancelación",
+        "Motivo de cancelación",
       ],
       ...subs.map((s) => {
         const closed = s.paid_count + s.failed_count;
@@ -81,6 +84,9 @@ export async function GET(request: Request) {
           s.failed_count,
           s.pending_count,
           closed ? `${Math.round((s.paid_count / closed) * 100)}%` : "",
+          s.cancelled_by === "company" ? "Empresa" : s.cancelled_by === "customer" ? "Cliente" : "",
+          dateTime(s.cancelled_at),
+          s.cancel_reason ?? "",
         ];
       }),
     ]);

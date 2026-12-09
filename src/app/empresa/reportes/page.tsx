@@ -87,7 +87,7 @@ async function Reporte({ searchParams }: { searchParams: PageProps<"/empresa/rep
         <Stat
           label="Suscripciones activas"
           value={report.subscriptions.active}
-          hint={`${report.subscriptions.paused} en pausa · ${report.subscriptions.cancelled} canceladas`}
+          hint={`${report.subscriptions.paused} en pausa · ${report.subscriptions.cancelled} canceladas · ${report.subscriptions.completed} finalizadas`}
         />
         <Stat label="Ingreso esperado" value={formatMoney(report.expected)} hint={`${count(report)} cobros en el mes`} />
         <Stat label="Cobrado" value={formatMoney(totals.paid.amount)} hint={`${pct(report.collectedShare)} de lo esperado`} />

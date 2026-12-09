@@ -29,7 +29,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-900">
         <div
-          className={`px-4 py-1.5 text-center text-xs print:hidden ${
+          role="status"
+          className={`cursor-default select-none px-4 py-1.5 text-center text-xs print:hidden ${
             mode.live ? "bg-brand-700 text-white" : "bg-amber-100 text-amber-900"
           }`}
         >

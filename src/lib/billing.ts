@@ -34,8 +34,11 @@ async function generateDueCharges(): Promise<number> {
       `WITH due AS (
          SELECT m.id
            FROM mandates m
+           JOIN plans p ON p.id = m.plan_id
           WHERE m.status = 'active' AND m.next_charge_date <= $1::date
-          FOR UPDATE SKIP LOCKED
+            -- Fuera de la vigencia del plan ya no se generan cobros.
+            AND (p.valid_until IS NULL OR m.next_charge_date <= p.valid_until)
+          FOR UPDATE OF m SKIP LOCKED
        ),
        ins AS (
          INSERT INTO charges (mandate_id, due_date, amount, next_attempt_at)
@@ -83,6 +86,7 @@ async function sendReminders(): Promise<number> {
        JOIN plans p ON p.id = m.plan_id
        JOIN companies c ON c.id = p.company_id
       WHERE m.status = 'active'
+        AND (p.valid_until IS NULL OR m.next_charge_date <= p.valid_until)
         AND m.reminder_days_before > 0
         AND m.next_charge_date - m.reminder_days_before <= $1::date
         AND m.next_charge_date > $1::date
@@ -134,16 +138,19 @@ async function expireCharge(chargeId: string): Promise<void> {
   await withTransaction(async (db) => {
     const { rows } = await db.query<{ mandate_id: string; attempts: number; next_attempt_at: Date; status: string }>(
       `UPDATE charges
-          SET status = CASE WHEN attempts >= $2 THEN 'failed' ELSE 'scheduled' END,
-              next_attempt_at = CASE WHEN attempts >= $2 THEN NULL
+          SET status = CASE WHEN m.status = 'cancelled' THEN 'cancelled'
+                            WHEN attempts >= $2 THEN 'failed' ELSE 'scheduled' END,
+              next_attempt_at = CASE WHEN attempts >= $2 OR m.status = 'cancelled' THEN NULL
                                      ELSE now() + make_interval(mins => $3) END,
               last_error = 'La solicitud venció sin autorización'
-        WHERE id = $1 AND status = 'requested'
-        RETURNING mandate_id, attempts, next_attempt_at, status`,
+         FROM mandates m
+        WHERE charges.id = $1 AND charges.status = 'requested' AND m.id = charges.mandate_id
+        RETURNING charges.mandate_id, charges.attempts, charges.next_attempt_at, charges.status`,
       [chargeId, MAX_ATTEMPTS, RETRY_DELAY_MINUTES],
     );
     const c = rows[0];
-    if (!c) return;
+    // Domiciliación cancelada: la solicitud vence y ya no se reenvía ni se avisa.
+    if (!c || c.status === "cancelled") return;
     await logEvent(db, {
       mandateId: c.mandate_id,
       chargeId,
@@ -313,6 +320,7 @@ export async function chargeNow(mandateId: string): Promise<void> {
          ins AS (
            INSERT INTO charges (mandate_id, due_date, amount, next_attempt_at)
            SELECT mm.id, mm.next_charge_date, p.amount, now() FROM mm JOIN plans p ON p.id = mm.plan_id
+            WHERE p.valid_until IS NULL OR mm.next_charge_date <= p.valid_until
            ON CONFLICT (mandate_id, due_date) DO NOTHING
            RETURNING id, due_date, amount
          ),
@@ -351,16 +359,47 @@ export async function simulateAuthorization(chargeId: string): Promise<boolean> 
   return paid;
 }
 
+/**
+ * 1b) Finaliza las domiciliaciones cuyo plan terminó su vigencia: ya no queda ninguna fecha de
+ * cobro dentro del rango y no hay cobros abiertos (los reintentos del último cobro terminan antes).
+ */
+async function completeEndedMandates(): Promise<number> {
+  return withTransaction(async (db) => {
+    const { rows } = await db.query<{ id: string; plan: string; company: string; valid_until: string }>(
+      `UPDATE mandates m SET status = 'completed'
+         FROM plans p JOIN companies co ON co.id = p.company_id
+        WHERE p.id = m.plan_id AND m.status IN ('active', 'paused') AND p.valid_until IS NOT NULL
+          AND (m.next_charge_date > p.valid_until OR p.valid_until < $1::date)
+          AND NOT EXISTS (SELECT 1 FROM charges c
+                           WHERE c.mandate_id = m.id AND c.status IN ('scheduled', 'requesting', 'requested'))
+        RETURNING m.id, p.name AS plan, co.name AS company, p.valid_until`,
+      [todayMx()],
+    );
+    for (const r of rows) {
+      await logEvent(db, {
+        mandateId: r.id,
+        type: "mandate_completed",
+        message:
+          `Tu domiciliación de ${r.plan} con ${r.company} terminó: el plan tenía vigencia hasta el ` +
+          `${formatDate(r.valid_until)}. No recibirás más solicitudes de cobro.`,
+      });
+    }
+    return rows.length;
+  });
+}
+
 export async function runBillingTick(): Promise<void> {
   const created = await generateDueCharges();
+  const completed = await completeEndedMandates();
   const reminders = await sendReminders();
   await syncRequestedCharges();
   await syncPayoutAccounts();
   const sent = await dispatchDueCharges();
   const notified = await flushNotifications();
-  if (created || reminders || sent || notified) {
+  if (created || completed || reminders || sent || notified) {
     console.log(
-      `[billing] cobros creados: ${created}, recordatorios: ${reminders}, solicitudes enviadas: ${sent}, avisos: ${notified}`,
+      `[billing] cobros creados: ${created}, finalizadas: ${completed}, recordatorios: ${reminders}, ` +
+        `solicitudes enviadas: ${sent}, avisos: ${notified}`,
     );
   }
 }

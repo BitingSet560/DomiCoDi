@@ -4,10 +4,11 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import QRCode from "qrcode";
-import { btn, Card, Skeleton } from "@/components/ui";
+import { Badge, btn, Card, Skeleton } from "@/components/ui";
 import { requireCompany } from "@/lib/auth";
 import { getPlan } from "@/lib/data";
-import { formatMoney, frequencyLabel } from "@/lib/format";
+import { countCharges, formatMoney, frequencyLabel, planFirstChargeDate, validityLabel, validityState, VALIDITY_STATUS } from "@/lib/format";
+import { PlanValidityForm } from "../../plan-form";
 
 export default function PlanPage({ params }: PageProps<"/empresa/planes/[id]">) {
   return (
@@ -34,7 +35,10 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
   if (!plan || plan.company_id !== session.companyId) notFound();
 
   const url = `${await baseUrl()}/alta/${plan.id}`;
-  const qr = await QRCode.toDataURL(url, { width: 640, margin: 1, color: { dark: "#064e3b" } });
+  const state = validityState(plan);
+  const first = planFirstChargeDate(plan);
+  const remaining = first ? countCharges(plan, first) : 0;
+  const qr = await QRCode.toDataURL(url, { width: 640, margin: 1, color: { dark: "#400468" } });
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -58,6 +62,21 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
               <dt className="text-slate-500">Concepto</dt>
               <dd className="font-medium">{plan.concept}</dd>
             </div>
+            <div className="flex justify-between gap-3 border-b border-slate-100 pb-2">
+              <dt className="text-slate-500">Vigencia</dt>
+              <dd className="text-right font-medium">
+                {validityLabel(plan)}
+                <span className="ml-2">
+                  <Badge tone={VALIDITY_STATUS[state].tone}>{VALIDITY_STATUS[state].label}</Badge>
+                </span>
+              </dd>
+            </div>
+            {remaining !== null && state !== "ended" && (
+              <div className="flex justify-between border-b border-slate-100 pb-2">
+                <dt className="text-slate-500">Cobros para quien se dé de alta hoy</dt>
+                <dd className="font-medium">{remaining}</dd>
+              </div>
+            )}
             <div className="flex justify-between">
               <dt className="text-slate-500">Clientes activos</dt>
               <dd className="font-medium">{plan.mandates_active}</dd>
@@ -76,6 +95,16 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
           <img src={qr} alt={`Código QR para darse de alta en ${plan.name}`} className="mx-auto w-full max-w-xs" />
           <p className="mt-2 break-all text-xs text-slate-400">{url}</p>
         </div>
+      </Card>
+      <Card className="space-y-3">
+        <div>
+          <h2 className="text-base font-semibold">Vigencia del plan</h2>
+          <p className="text-sm text-slate-600">
+            Fuera de este rango no se aceptan altas ni se envían cobros. Si acortas la fecha de fin, las domiciliaciones
+            activas terminan en la nueva fecha y se avisa a cada cliente.
+          </p>
+        </div>
+        <PlanValidityForm planId={plan.id} from={plan.valid_from} until={plan.valid_until} />
       </Card>
     </div>
   );

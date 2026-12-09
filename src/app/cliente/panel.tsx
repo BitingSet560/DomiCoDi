@@ -1,11 +1,14 @@
 import {
   authorizeAction,
+  cancelByCustomerAction,
   payNowAction,
   setMandateStatusAction,
   updateChannelAction,
   updatePreferencesAction,
 } from "@/app/actions";
+import { CancelMandateForm } from "@/components/cancel-mandate";
 import { AutoRefresh, SubmitButton } from "@/components/client";
+import { CANCEL_REASONS } from "@/lib/mandates";
 import { Badge, btn, Card, CardTitle } from "@/components/ui";
 import { isMockTransaction } from "@/lib/codi";
 import { getCustomer, getCustomerCharges, getCustomerEvents, getCustomerMandates } from "@/lib/data";
@@ -120,7 +123,20 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
                 </div>
               </div>
 
-              {m.status !== "cancelled" && (
+              {m.status === "cancelled" && (
+                <p className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+                  {m.cancelled_by === "company" ? `${m.company_name} canceló esta domiciliación` : "Cancelaste esta domiciliación"}
+                  {m.cancelled_at ? ` (${formatDateTime(m.cancelled_at)})` : ""}
+                  {m.cancel_reason ? `. Motivo: ${m.cancel_reason}.` : "."} No recibirás más solicitudes de cobro.
+                </p>
+              )}
+              {m.status === "completed" && (
+                <p className="mt-4 rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
+                  Esta domiciliación terminó: el plan tenía vigencia
+                  {m.valid_until ? ` hasta el ${formatDate(m.valid_until)}` : ""}. No recibirás más solicitudes de cobro.
+                </p>
+              )}
+              {(m.status === "active" || m.status === "paused") && (
                 <>
                   <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-sm md:grid-cols-3">
                     <div>
@@ -131,6 +147,12 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
                       <p className="text-xs text-slate-500">Te llegará cerca de las</p>
                       <p className="font-medium">{formatHour(m.preferred_hour)}</p>
                     </div>
+                    {m.valid_until && (
+                      <div>
+                        <p className="text-xs text-slate-500">Último cobro posible</p>
+                        <p className="font-medium">{formatDate(m.valid_until)}</p>
+                      </div>
+                    )}
                     <div>
                       <p className="text-xs text-slate-500">Recordatorio</p>
                       <p className="font-medium">
@@ -156,9 +178,12 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
                     >
                       <SubmitButton className={btn.small}>{m.status === "active" ? "Pausar" : "Reactivar"}</SubmitButton>
                     </form>
-                    <form action={setMandateStatusAction.bind(null, m.id, "cancelled")}>
-                      <SubmitButton className={btn.danger}>Cancelar mandato</SubmitButton>
-                    </form>
+                    <CancelMandateForm
+                      action={cancelByCustomerAction.bind(null, m.id)}
+                      reasons={CANCEL_REASONS.customer}
+                      label="Cancelar domiciliación"
+                      warning={`Ya no recibirás solicitudes de cobro de ${m.company_name}. Para volver a domiciliar tendrás que darte de alta otra vez con su QR.`}
+                    />
                   </div>
 
                   <details className="mt-3 text-sm">

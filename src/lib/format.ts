@@ -33,6 +33,58 @@ export function firstChargeDate(frequency: Frequency, chargeDay: number, today =
   return toDateString(d);
 }
 
+/** Siguiente fecha de cobro después de `date` según la frecuencia. */
+export function advanceDate(frequency: Frequency, date: string): string {
+  const d = parseDate(date);
+  if (frequency === "weekly") d.setUTCDate(d.getUTCDate() + 7);
+  else if (frequency === "biweekly") d.setUTCDate(d.getUTCDate() + 14);
+  else d.setUTCMonth(d.getUTCMonth() + 1);
+  return toDateString(d);
+}
+
+/** Vigencia de un plan: fechas "YYYY-MM-DD" o null si no tiene límite. */
+export type Validity = { valid_from: string | null; valid_until: string | null };
+type PlanTiming = Validity & { frequency: Frequency; charge_day: number };
+
+/** "upcoming": aún no inicia · "current": vigente · "ended": ya terminó. */
+export function validityState(v: Validity, today = todayMx()): "upcoming" | "current" | "ended" {
+  if (v.valid_until && today > v.valid_until) return "ended";
+  if (v.valid_from && today < v.valid_from) return "upcoming";
+  return "current";
+}
+
+/** Primer cobro de una nueva domiciliación respetando la vigencia; null si ya no cabe ningún cobro. */
+export function planFirstChargeDate(p: PlanTiming, today = todayMx()): string | null {
+  const from = p.valid_from && p.valid_from > today ? p.valid_from : today;
+  const first = firstChargeDate(p.frequency, p.charge_day, from);
+  return p.valid_until && first > p.valid_until ? null : first;
+}
+
+/** Cuántos cobros habrá desde `first` hasta el fin de la vigencia (null si no tiene fin). */
+export function countCharges(p: PlanTiming, first: string): number | null {
+  if (!p.valid_until) return null;
+  let n = 0;
+  for (let d = first; d <= p.valid_until; d = advanceDate(p.frequency, d)) n++;
+  return n;
+}
+
+const longDate = new Intl.DateTimeFormat("es-MX", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+/** "Del 1 ene 2027 al 30 jun 2027", "Desde …", "Hasta …" o "Sin fecha de término". */
+export function validityLabel(v: Validity): string {
+  const f = (s: string) => longDate.format(parseDate(s));
+  if (v.valid_from && v.valid_until) return `Del ${f(v.valid_from)} al ${f(v.valid_until)}`;
+  if (v.valid_from) return `Desde el ${f(v.valid_from)}, sin fecha de término`;
+  if (v.valid_until) return `Hasta el ${f(v.valid_until)}`;
+  return "Sin fecha de término";
+}
+
+export const VALIDITY_STATUS = {
+  upcoming: { label: "Próximamente", tone: "bg-sky-100 text-sky-800" },
+  current: { label: "Vigente", tone: "bg-brand-100 text-brand-800" },
+  ended: { label: "Vigencia terminada", tone: "bg-slate-100 text-slate-500" },
+} as const;
+
 export function frequencyLabel(frequency: Frequency, chargeDay: number): string {
   switch (frequency) {
     case "weekly":
@@ -108,5 +160,6 @@ export function notifyLabel(status: string | null, channel: string | null): { la
 export const MANDATE_STATUS: Record<string, { label: string; tone: string }> = {
   active: { label: "Activo", tone: "bg-brand-100 text-brand-800" },
   paused: { label: "En pausa", tone: "bg-amber-100 text-amber-800" },
+  completed: { label: "Finalizado", tone: "bg-sky-100 text-sky-800" },
   cancelled: { label: "Cancelado", tone: "bg-slate-100 text-slate-500" },
 };

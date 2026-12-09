@@ -16,6 +16,9 @@ export type Plan = {
   charge_day: number;
   active: boolean;
   mandates_active: number;
+  /** Vigencia "YYYY-MM-DD"; null = sin límite. */
+  valid_from: string | null;
+  valid_until: string | null;
 };
 
 export type CompanyAccount = Company & {
@@ -38,7 +41,7 @@ export async function getCompany(id: string): Promise<CompanyAccount | null> {
 
 const PLAN_SELECT = `
   SELECT p.id, p.company_id, c.name AS company_name, p.name, p.concept, p.amount, p.frequency,
-         p.charge_day, p.active,
+         p.charge_day, p.active, p.valid_from, p.valid_until,
          (SELECT count(*)::int FROM mandates m WHERE m.plan_id = p.id AND m.status = 'active') AS mandates_active
     FROM plans p JOIN companies c ON c.id = p.company_id`;
 
@@ -107,10 +110,15 @@ export type MandateRow = {
   last_status: string | null;
   open_charge_id: string | null;
   open_charge_status: string | null;
+  cancelled_at: Date | null;
+  cancelled_by: "customer" | "company" | null;
+  cancel_reason: string | null;
+  valid_until: string | null;
 };
 
 const MANDATE_SELECT = `
   SELECT m.id, m.status, m.next_charge_date, m.preferred_hour, m.reminder_days_before, m.accepted_at,
+         m.cancelled_at, m.cancelled_by, m.cancel_reason, p.valid_until,
          cu.id AS customer_id, cu.name AS customer_name, cu.phone,
          p.id AS plan_id, p.name AS plan_name, p.concept, p.amount, p.frequency, p.charge_day,
          co.name AS company_name,

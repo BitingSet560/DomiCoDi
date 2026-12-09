@@ -46,8 +46,9 @@ CREATE TABLE IF NOT EXISTS mandates (
   accepted_user_agent   text,
   created_at            timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS mandates_one_open_per_plan
-  ON mandates (plan_id, customer_id) WHERE status <> 'cancelled';
+-- Una sola domiciliación abierta (activa o en pausa) por cliente y plan.
+CREATE UNIQUE INDEX IF NOT EXISTS mandates_open_per_plan
+  ON mandates (plan_id, customer_id) WHERE status IN ('active','paused');
 
 CREATE TABLE IF NOT EXISTS charges (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -147,6 +148,33 @@ CREATE INDEX IF NOT EXISTS otp_phone_idx ON otp_codes (phone, created_at DESC);
 
 -- Evidencia de la autorización: el mandato se firmó con un OTP enviado al celular.
 ALTER TABLE mandates ADD COLUMN IF NOT EXISTS otp_verified_at timestamptz;
+
+-- Cancelación (v4): quién canceló la domiciliación, cuándo y por qué.
+ALTER TABLE mandates ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE mandates ADD COLUMN IF NOT EXISTS cancelled_by text;
+ALTER TABLE mandates ADD COLUMN IF NOT EXISTS cancel_reason text;
+DO $$ BEGIN
+  ALTER TABLE mandates ADD CONSTRAINT mandates_cancelled_by_chk CHECK (cancelled_by IN ('customer','company'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Vigencia de los planes (v5): rango de fechas en el que se puede domiciliar y cobrar.
+-- Al terminar la vigencia, las domiciliaciones pasan a 'completed' (finalizadas).
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS valid_from date;
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS valid_until date;
+DO $$ BEGIN
+  ALTER TABLE plans ADD CONSTRAINT plans_validity_chk
+    CHECK (valid_from IS NULL OR valid_until IS NULL OR valid_until >= valid_from);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mandates_status_check'
+                    AND pg_get_constraintdef(oid) LIKE '%completed%') THEN
+    ALTER TABLE mandates DROP CONSTRAINT IF EXISTS mandates_status_check;
+    ALTER TABLE mandates ADD CONSTRAINT mandates_status_check
+      CHECK (status IN ('active','paused','cancelled','completed'));
+  END IF;
+END $$;
+-- Índice anterior (impedía volver a domiciliar después de que una domiciliación finalizaba).
+DROP INDEX IF EXISTS mandates_one_open_per_plan;
 `;
 
 export async function ensureSchema(): Promise<void> {
