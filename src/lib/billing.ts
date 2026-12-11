@@ -2,8 +2,10 @@ import { getPool, query, withTransaction } from "./db";
 import { PeyError } from "./pey";
 import { syncPayoutAccounts } from "./payout";
 import { flushNotifications, logEvent } from "./notify";
+import { recordHistory } from "./mandates";
 import { checkPaid, isMockTransaction, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
-import { formatDate, formatDateTime, formatHour, formatMoney, TZ, todayMx } from "./format";
+import type { PoolClient } from "pg";
+import { formatDate, formatDateTime, formatHour, formatMoney, receiptFolio, TZ, todayMx } from "./format";
 
 // Motor de cobranza. Lo ejecuta cada minuto el job `billing-tick` (pg-boss) y
 // también, de forma puntual, las acciones "Cobrar ahora" / "Pagar ahora".
@@ -262,13 +264,8 @@ export async function markChargePaid(chargeId: string, paidAt = new Date()): Pro
     );
     const c = rows[0];
     if (!c) return false;
-    const minutes = Math.max(0, Math.round((paidAt.getTime() - new Date(c.requested_at).getTime()) / 60000));
-    await logEvent(db, {
-      mandateId: c.mandate_id,
-      chargeId,
-      type: "paid",
-      message: `Pago de ${formatMoney(c.amount)} confirmado vía SPEI${minutes > 0 ? ` (autorizado en ${minutes} min)` : ""}.`,
-    });
+    // Confirmación de la empresa al cliente: solo llega aquí cuando el banco ya liquidó el pago.
+    await logEvent(db, { mandateId: c.mandate_id, chargeId, type: "paid", message: await receiptMessage(db, chargeId) });
 
     // "Momento óptimo": promedio de la hora en que pagó sus últimos 3 cobros.
     const { rows: learned } = await db.query<{ old_hour: number; new_hour: number | null }>(
@@ -293,6 +290,33 @@ export async function markChargePaid(chargeId: string, paidAt = new Date()): Pro
     }
     return true;
   });
+}
+
+/** Texto del aviso "pago recibido" que la empresa le manda al cliente (sin emojis: en SMS cuestan el doble). */
+export async function receiptMessage(db: Pick<PoolClient, "query">, chargeId: string): Promise<string> {
+  const { rows } = await db.query<{
+    amount: number;
+    due_date: string;
+    paid_at: Date;
+    plan: string;
+    company: string;
+    next_charge_date: string | null;
+  }>(
+    `SELECT ch.amount, ch.due_date, ch.paid_at, p.name AS plan, co.name AS company,
+            CASE WHEN m.status = 'active' AND (p.valid_until IS NULL OR m.next_charge_date <= p.valid_until)
+                 THEN m.next_charge_date END AS next_charge_date
+       FROM charges ch JOIN mandates m ON m.id = ch.mandate_id
+       JOIN plans p ON p.id = m.plan_id JOIN companies co ON co.id = p.company_id
+      WHERE ch.id = $1`,
+    [chargeId],
+  );
+  const r = rows[0];
+  return (
+    `Pago recibido: ${r.company} confirma que recibió tu pago de ${formatMoney(r.amount)} por ${r.plan} ` +
+    `(cobro del ${formatDate(r.due_date)}), pagado el ${formatDateTime(r.paid_at)} (folio ${receiptFolio(chargeId)}).` +
+    (r.next_charge_date ? ` Tu próximo cobro: ${formatDate(r.next_charge_date)}.` : "") +
+    ` Gracias por tu pago.`
+  );
 }
 
 /** Adelanta el próximo cobro del mandato y envía la solicitud CoDi de inmediato. */
@@ -376,6 +400,13 @@ async function completeEndedMandates(): Promise<number> {
       [todayMx()],
     );
     for (const r of rows) {
+      await recordHistory(db, {
+        mandateId: r.id,
+        action: "completed",
+        status: "completed",
+        actor: "system",
+        detail: `Terminó la vigencia del plan (${formatDate(r.valid_until)})`,
+      });
       await logEvent(db, {
         mandateId: r.id,
         type: "mandate_completed",

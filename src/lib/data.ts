@@ -142,6 +142,73 @@ export async function getCompanyMandates(companyId: string): Promise<MandateRow[
   return rows;
 }
 
+/** Una domiciliación, solo si pertenece a la empresa. */
+export async function getCompanyMandate(companyId: string, mandateId: string): Promise<MandateRow | null> {
+  if (!isUuid(mandateId)) return null;
+  const { rows } = await query<MandateRow>(`${MANDATE_SELECT} WHERE co.id = $1 AND m.id = $2`, [companyId, mandateId]);
+  return rows[0] ?? null;
+}
+
+export async function getMandateCharges(mandateId: string, limit = 24) {
+  const { rows } = await query<{
+    id: string;
+    due_date: string;
+    amount: number;
+    status: string;
+    attempts: number;
+    paid_at: Date | null;
+    /** Último aviso de "pago recibido" enviado al cliente para este cobro. */
+    receipt_status: string | null;
+    receipt_channel: string | null;
+    receipt_at: Date | null;
+  }>(
+    `SELECT ch.id, ch.due_date, ch.amount, ch.status, ch.attempts, ch.paid_at,
+            r.notify_status AS receipt_status, r.notify_channel AS receipt_channel, r.created_at AS receipt_at
+       FROM charges ch
+       LEFT JOIN LATERAL (
+         SELECT notify_status, notify_channel, created_at FROM events
+          WHERE charge_id = ch.id AND type IN ('paid', 'receipt_resent')
+          ORDER BY created_at DESC LIMIT 1
+       ) r ON true
+      WHERE ch.mandate_id = $1 ORDER BY ch.due_date DESC, ch.created_at DESC LIMIT $2`,
+    [mandateId, limit],
+  );
+  return rows;
+}
+
+export type Receipt = {
+  id: string;
+  amount: number;
+  due_date: string;
+  paid_at: Date;
+  requested_at: Date | null;
+  pey_transaction_id: string | null;
+  customer_id: string;
+  customer_name: string;
+  phone: string;
+  company_id: string;
+  company_name: string;
+  legal_name: string | null;
+  rfc: string | null;
+  plan_name: string;
+  concept: string;
+};
+
+/** Datos del comprobante de un cobro pagado (null si no existe o no está pagado). */
+export async function getReceipt(chargeId: string): Promise<Receipt | null> {
+  if (!isUuid(chargeId)) return null;
+  const { rows } = await query<Receipt>(
+    `SELECT ch.id, ch.amount, ch.due_date, ch.paid_at, ch.requested_at, ch.pey_transaction_id,
+            cu.id AS customer_id, cu.name AS customer_name, cu.phone,
+            co.id AS company_id, co.name AS company_name, co.legal_name, co.rfc, p.name AS plan_name, p.concept
+       FROM charges ch JOIN mandates m ON m.id = ch.mandate_id JOIN customers cu ON cu.id = m.customer_id
+       JOIN plans p ON p.id = m.plan_id JOIN companies co ON co.id = p.company_id
+      WHERE ch.id = $1 AND ch.status = 'paid'`,
+    [chargeId],
+  );
+  return rows[0] ?? null;
+}
+
 export type EventRow = {
   id: string;
   type: string;

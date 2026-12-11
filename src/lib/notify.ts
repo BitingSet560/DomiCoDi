@@ -23,6 +23,7 @@ const NOTIFY_TYPES = new Set([
   "charge_expired",
   "charge_failed",
   "paid",
+  "receipt_resent",
 ]);
 
 type Db = Pick<PoolClient, "query">;

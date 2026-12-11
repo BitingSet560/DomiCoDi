@@ -8,6 +8,13 @@
       "runtimeArgs": ["next", "dev", "-p", "3005"],
       "port": 3005,
       "env": { "NOTIFY_MODE": "mock", "PEY_MODE": "mock", "JOBS_DISABLED": "1" }
+    },
+    {
+      "name": "domicodi-prod",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["next", "start", "-p", "3007"],
+      "port": 3007,
+      "env": { "NOTIFY_MODE": "mock", "PEY_MODE": "mock", "JOBS_DISABLED": "1" }
     }
   ]
 }

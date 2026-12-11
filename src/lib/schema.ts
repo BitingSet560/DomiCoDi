@@ -175,6 +175,45 @@ DO $$ BEGIN
 END $$;
 -- Índice anterior (impedía volver a domiciliar después de que una domiciliación finalizaba).
 DROP INDEX IF EXISTS mandates_one_open_per_plan;
+
+-- Historial de estatus (v6): cada cambio de una domiciliación con fecha, quién lo hizo y el detalle.
+CREATE TABLE IF NOT EXISTS mandate_history (
+  id          bigserial PRIMARY KEY,
+  mandate_id  uuid NOT NULL REFERENCES mandates(id) ON DELETE CASCADE,
+  action      text NOT NULL CHECK (action IN ('created','paused','resumed','preferences','plan_changed','cancelled','completed')),
+  status      text NOT NULL,
+  actor       text NOT NULL CHECK (actor IN ('customer','company','system')),
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mandate_history_idx ON mandate_history (mandate_id, created_at);
+-- Historial inicial de las domiciliaciones que ya existían.
+INSERT INTO mandate_history (mandate_id, action, status, actor, detail, created_at)
+  SELECT m.id, 'created', 'active', 'customer', 'Alta con mandato digital firmado', m.accepted_at FROM mandates m
+   WHERE NOT EXISTS (SELECT 1 FROM mandate_history h WHERE h.mandate_id = m.id AND h.action = 'created');
+INSERT INTO mandate_history (mandate_id, action, status, actor, detail, created_at)
+  SELECT m.id, 'cancelled', 'cancelled', m.cancelled_by, m.cancel_reason, m.cancelled_at FROM mandates m
+   WHERE m.status = 'cancelled' AND m.cancelled_at IS NOT NULL AND m.cancelled_by IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM mandate_history h WHERE h.mandate_id = m.id AND h.action = 'cancelled');
+
+-- Superusuario (v7): el dueño de la plataforma ve el resumen de empresas y usuarios.
+-- Las cuentas se crean en /admin/registro con el código secreto ADMIN_SETUP_TOKEN.
+CREATE TABLE IF NOT EXISTS platform_admins (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name           text NOT NULL,
+  email          text NOT NULL UNIQUE,
+  password_hash  text NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  last_login_at  timestamptz
+);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS admin_id uuid REFERENCES platform_admins(id) ON DELETE CASCADE;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sessions'::regclass AND contype = 'c'
+                    AND pg_get_constraintdef(oid) LIKE '%admin%') THEN
+    ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_role_check;
+    ALTER TABLE sessions ADD CONSTRAINT sessions_role_check CHECK (role IN ('company','customer','admin'));
+  END IF;
+END $$;
 `;
 
 export async function ensureSchema(): Promise<void> {

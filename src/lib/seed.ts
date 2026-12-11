@@ -42,6 +42,13 @@ export async function seedDemo(companyId: string): Promise<void> {
         [plan.id, cust.rows[0].id, firstChargeDate(plan.frequency, plan.charge_day), c.hour, TERMS_VERSION, c.history.length],
       );
 
+      await db.query(
+        `INSERT INTO mandate_history (mandate_id, action, status, actor, detail, created_at)
+         SELECT id, 'created', 'active', 'customer', 'Alta con mandato digital firmado', accepted_at
+           FROM mandates WHERE id = $1`,
+        [mandate.rows[0].id],
+      );
+
       // Historial: el cobro k-ésimo fue hace (n - k) periodos.
       for (const [k, h] of c.history.entries()) {
         const [status, attempts, paidHour] = h.split(":");

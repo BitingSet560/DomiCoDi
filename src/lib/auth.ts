@@ -33,21 +33,27 @@ function sha256(s: string): string {
 
 export type Session =
   | { role: "company"; companyUserId: string; companyId: string; userName: string; companyName: string }
-  | { role: "customer"; customerId: string; userName: string; phone: string };
+  | { role: "customer"; customerId: string; userName: string; phone: string }
+  | { role: "admin"; adminId: string; userName: string };
 
 export async function createSession(
-  who: { role: "company"; companyUserId: string } | { role: "customer"; customerId: string },
+  who:
+    | { role: "company"; companyUserId: string }
+    | { role: "customer"; customerId: string }
+    | { role: "admin"; adminId: string },
 ): Promise<void> {
   const token = randomBytes(32).toString("base64url");
   await query(
-    `INSERT INTO sessions (id, role, company_user_id, customer_id, expires_at)
-     VALUES ($1, $2, $3, $4, now() + make_interval(days => $5))`,
+    `INSERT INTO sessions (id, role, company_user_id, customer_id, admin_id, expires_at)
+     VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))`,
     [
       sha256(token),
       who.role,
       who.role === "company" ? who.companyUserId : null,
       who.role === "customer" ? who.customerId : null,
-      SESSION_DAYS,
+      who.role === "admin" ? who.adminId : null,
+      // La sesión de superusuario dura menos: da acceso a datos de todas las empresas.
+      who.role === "admin" ? 1 : SESSION_DAYS,
     ],
   );
   const jar = await cookies();
@@ -56,7 +62,7 @@ export async function createSession(
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
+    maxAge: (who.role === "admin" ? 1 : SESSION_DAYS) * 24 * 60 * 60,
   });
 }
 
@@ -64,7 +70,9 @@ export async function getSession(): Promise<Session | null> {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const { rows } = await query<{
-    role: "company" | "customer";
+    role: "company" | "customer" | "admin";
+    admin_id: string | null;
+    admin_name: string | null;
     company_user_id: string | null;
     company_id: string | null;
     user_name: string | null;
@@ -73,12 +81,13 @@ export async function getSession(): Promise<Session | null> {
     customer_name: string | null;
     phone: string | null;
   }>(
-    `SELECT s.role, s.company_user_id, cu.company_id, cu.name AS user_name, co.name AS company_name,
+    `SELECT s.role, s.admin_id, a.name AS admin_name, s.company_user_id, cu.company_id, cu.name AS user_name, co.name AS company_name,
             s.customer_id, c.name AS customer_name, c.phone
        FROM sessions s
        LEFT JOIN company_users cu ON cu.id = s.company_user_id
        LEFT JOIN companies co ON co.id = cu.company_id
        LEFT JOIN customers c ON c.id = s.customer_id
+       LEFT JOIN platform_admins a ON a.id = s.admin_id
       WHERE s.id = $1 AND s.expires_at > now()`,
     [sha256(token)],
   );
@@ -92,6 +101,9 @@ export async function getSession(): Promise<Session | null> {
       userName: r.user_name ?? "",
       companyName: r.company_name ?? "",
     };
+  }
+  if (r.role === "admin" && r.admin_id) {
+    return { role: "admin", adminId: r.admin_id, userName: r.admin_name ?? "" };
   }
   if (r.role === "customer" && r.customer_id) {
     return { role: "customer", customerId: r.customer_id, userName: r.customer_name ?? "", phone: r.phone ?? "" };
@@ -118,4 +130,24 @@ export async function requireCustomer(): Promise<Extract<Session, { role: "custo
   const s = await getSession();
   if (s?.role !== "customer") redirect("/cliente");
   return s;
+}
+
+/** Para el panel del dueño de la plataforma: redirige al login de superusuario. */
+export async function requireAdmin(): Promise<Extract<Session, { role: "admin" }>> {
+  const s = await getSession();
+  if (s?.role !== "admin") redirect("/admin/login");
+  return s;
+}
+
+/** Compara el código de alta de superusuario con ADMIN_SETUP_TOKEN en tiempo constante. */
+export function checkAdminSetupToken(given: string): boolean {
+  const expected = process.env.ADMIN_SETUP_TOKEN ?? "";
+  if (expected.length < 16) return false; // sin código (o muy corto) el alta está deshabilitada
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export function adminSetupEnabled(): boolean {
+  return (process.env.ADMIN_SETUP_TOKEN ?? "").length >= 16;
 }

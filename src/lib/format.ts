@@ -85,6 +85,27 @@ export const VALIDITY_STATUS = {
   ended: { label: "Vigencia terminada", tone: "bg-slate-100 text-slate-500" },
 } as const;
 
+export const HISTORY_ACTION: Record<string, { label: string; dot: string }> = {
+  created: { label: "Alta", dot: "bg-brand-600" },
+  paused: { label: "Pausada", dot: "bg-amber-500" },
+  resumed: { label: "Reactivada", dot: "bg-brand-600" },
+  preferences: { label: "Preferencias modificadas", dot: "bg-slate-400" },
+  plan_changed: { label: "Plan modificado", dot: "bg-sky-500" },
+  cancelled: { label: "Cancelada", dot: "bg-rose-600" },
+  completed: { label: "Finalizada", dot: "bg-sky-600" },
+};
+
+export const HISTORY_ACTOR: Record<string, string> = {
+  customer: "Cliente",
+  company: "Empresa",
+  system: "Automático",
+};
+
+/** Folio legible del comprobante de un cobro, p. ej. "DC-3F9A21B0". */
+export function receiptFolio(chargeId: string): string {
+  return `DC-${chargeId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+}
+
 export function frequencyLabel(frequency: Frequency, chargeDay: number): string {
   switch (frequency) {
     case "weekly":

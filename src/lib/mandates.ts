@@ -1,5 +1,45 @@
-import { withTransaction } from "./db";
+import type { PoolClient } from "pg";
+import { query, withTransaction } from "./db";
 import { flushNotifications, logEvent } from "./notify";
+
+// ---------- Historial de estatus ----------
+
+export type HistoryAction = "created" | "paused" | "resumed" | "preferences" | "plan_changed" | "cancelled" | "completed";
+export type HistoryActor = "customer" | "company" | "system";
+
+export type HistoryEntry = {
+  id: string;
+  mandate_id: string;
+  action: HistoryAction;
+  status: string;
+  actor: HistoryActor;
+  detail: string | null;
+  created_at: Date;
+};
+
+/** Registra un cambio en el historial de la domiciliación (dentro de la transacción si se pasa `db`). */
+export async function recordHistory(
+  db: Pick<PoolClient, "query"> | null,
+  e: { mandateId: string; action: HistoryAction; status: string; actor: HistoryActor; detail?: string | null },
+): Promise<void> {
+  const sql = `INSERT INTO mandate_history (mandate_id, action, status, actor, detail) VALUES ($1, $2, $3, $4, $5)`;
+  const values = [e.mandateId, e.action, e.status, e.actor, e.detail ?? null];
+  if (db) await db.query(sql, values);
+  else await query(sql, values);
+}
+
+/** Historial de varias domiciliaciones, agrupado por id y del más reciente al más antiguo. */
+export async function getHistory(mandateIds: string[]): Promise<Map<string, HistoryEntry[]>> {
+  const map = new Map<string, HistoryEntry[]>();
+  if (!mandateIds.length) return map;
+  const { rows } = await query<HistoryEntry>(
+    `SELECT id::text, mandate_id, action, status, actor, detail, created_at FROM mandate_history
+      WHERE mandate_id = ANY($1::uuid[]) ORDER BY created_at DESC, id DESC`,
+    [mandateIds],
+  );
+  for (const r of rows) map.set(r.mandate_id, [...(map.get(r.mandate_id) ?? []), r]);
+  return map;
+}
 
 // Cancelación de una domiciliación (mandato), por el cliente o por la empresa.
 //
@@ -50,6 +90,7 @@ export async function cancelMandate(mandateId: string, by: CancelledBy, reason: 
     );
     const m = rows[0];
     if (!m) return false;
+    await recordHistory(db, { mandateId, action: "cancelled", status: "cancelled", actor: by, detail: reason });
 
     await db.query(
       `UPDATE charges SET status = 'cancelled', next_attempt_at = NULL, last_error = 'Domiciliación cancelada'

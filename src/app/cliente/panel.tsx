@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   authorizeAction,
   cancelByCustomerAction,
@@ -8,7 +9,8 @@ import {
 } from "@/app/actions";
 import { CancelMandateForm } from "@/components/cancel-mandate";
 import { AutoRefresh, SubmitButton } from "@/components/client";
-import { CANCEL_REASONS } from "@/lib/mandates";
+import { CANCEL_REASONS, getHistory } from "@/lib/mandates";
+import { StatusHistory } from "@/components/status-history";
 import { Badge, btn, Card, CardTitle } from "@/components/ui";
 import { isMockTransaction } from "@/lib/codi";
 import { getCustomer, getCustomerCharges, getCustomerEvents, getCustomerMandates } from "@/lib/data";
@@ -35,6 +37,7 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
     getCustomerCharges(id),
     getCustomerEvents(id),
   ]);
+  const history = await getHistory(mandates.map((m) => m.id));
   const requested = charges.filter((c) => c.status === "requested");
   const active = mandates.filter((m) => m.status === "active");
   const monthly = active.reduce(
@@ -225,6 +228,14 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
                   </details>
                 </>
               )}
+              <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-slate-500 hover:text-slate-700">
+                  Historial de estatus ({history.get(m.id)?.length ?? 0})
+                </summary>
+                <div className="mt-3">
+                  <StatusHistory entries={history.get(m.id) ?? []} viewer="customer" />
+                </div>
+              </details>
             </Card>
           ))}
 
@@ -241,11 +252,16 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
                         {c.plan_name} <span className="font-normal text-slate-500">· {formatDate(c.due_date)}</span>
                       </p>
                       <p className="text-xs text-slate-500">
-                        {c.paid_at
-                          ? `Pagado ${formatDateTime(c.paid_at)}`
-                          : c.status === "scheduled" && c.next_attempt_at
-                            ? `Se enviará ${formatDateTime(c.next_attempt_at)}`
-                            : `${c.attempts} intento(s)`}
+                        {c.paid_at ? (
+                          <>
+                            Pagado {formatDateTime(c.paid_at)} ·{" "}
+                            <Link href={`/comprobante/${c.id}`} className="font-medium text-brand-700 hover:underline">
+                              Ver comprobante
+                            </Link>
+                          </>
+                        ) : c.status === "scheduled" && c.next_attempt_at
+                          ? `Se enviará ${formatDateTime(c.next_attempt_at)}`
+                          : `${c.attempts} intento(s)`}
                       </p>
                     </div>
                     <div className="flex items-center gap-3">

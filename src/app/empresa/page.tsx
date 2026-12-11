@@ -178,7 +178,12 @@ async function Dashboard() {
                           className="border-b border-slate-100 last:border-0"
                         >
                           <td className="px-5 py-3">
-                            <p className="font-medium">{m.customer_name}</p>
+                            <Link
+                              href={`/empresa/clientes/${m.id}`}
+                              className="font-medium text-brand-800 hover:underline"
+                            >
+                              {m.customer_name}
+                            </Link>
                             <p className="text-xs text-slate-500">{m.phone}</p>
                           </td>
                           <td className="px-2 py-3">
@@ -198,6 +203,12 @@ async function Dashboard() {
                               <Badge tone={MANDATE_STATUS[m.status].tone}>
                                 {MANDATE_STATUS[m.status].label}
                               </Badge>
+                              <Link
+                                href={`/empresa/clientes/${m.id}`}
+                                className="text-xs text-brand-700 hover:underline"
+                              >
+                                Ver historial
+                              </Link>
                               {(open ?? last) && (
                                 <Badge tone={(open ?? last)!.tone}>
                                   {(open ?? last)!.label}

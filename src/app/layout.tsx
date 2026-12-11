@@ -25,9 +25,13 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   const mode = paymentModeLabel();
+  // La banda de modo (simulación / Pey de prueba) solo se ve en desarrollo. En Railway
+  // (next start → NODE_ENV=production) se oculta; SHOW_MODE_BANNER=1 la vuelve a mostrar.
+  const showBanner = process.env.NODE_ENV !== "production" || process.env.SHOW_MODE_BANNER === "1";
   return (
     <html lang="es" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-900">
+        {showBanner && (
         <div
           role="status"
           className={`cursor-default select-none px-4 py-1.5 text-center text-xs print:hidden ${
@@ -36,6 +40,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           {mode.text}
         </div>
+        )}
         <header className="border-b border-slate-200 bg-white print:hidden">
           <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-2">
             <Link href="/" aria-label="DomiCodi, inicio" className="shrink-0">

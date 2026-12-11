@@ -4,16 +4,25 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withTransaction } from "@/lib/db";
 import { flushNotifications, logEvent } from "@/lib/notify";
-import { chargeNow, runBillingTick, simulateAuthorization } from "@/lib/billing";
+import { chargeNow, receiptMessage, runBillingTick, simulateAuthorization } from "@/lib/billing";
 import { createSession, getSession, requireCompany, requireCustomer } from "@/lib/auth";
-import { getPlan, isUuid } from "@/lib/data";
-import { formatDate, formatMoney, frequencyLabel, planFirstChargeDate, TERMS_VERSION, todayMx, validityLabel } from "@/lib/format";
+import { getPlan, getReceipt, isUuid } from "@/lib/data";
+import {
+  formatDate,
+  formatHour,
+  formatMoney,
+  frequencyLabel,
+  planFirstChargeDate,
+  TERMS_VERSION,
+  todayMx,
+  validityLabel,
+} from "@/lib/format";
 import { CHANNEL_LABEL, OtpError, requestOtp, verifyOtp } from "@/lib/otp";
 import { maskPhone, phoneSchema } from "@/lib/validation";
 import { seedDemo } from "@/lib/seed";
-import { buildReason, cancelMandate } from "@/lib/mandates";
+import { buildReason, cancelMandate, recordHistory } from "@/lib/mandates";
 
 // Cada acción verifica la sesión: las de empresa solo tocan datos de SU empresa y las del
 // cliente solo SUS mandatos. Los ids que llegan del formulario nunca se usan sin esa verificación.
@@ -75,11 +84,24 @@ export async function updatePlanValidityAction(planId: string, _prev: FormState,
   if (!plan || plan.company_id !== session.companyId) return { error: "No encontramos este plan." };
   const parsed = validitySchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0].message };
-  await query(`UPDATE plans SET valid_from = $2, valid_until = $3 WHERE id = $1`, [
-    planId,
-    parsed.data.validFrom ?? null,
-    parsed.data.validUntil ?? null,
-  ]);
+  const next = { valid_from: parsed.data.validFrom ?? null, valid_until: parsed.data.validUntil ?? null };
+  if (next.valid_from === plan.valid_from && next.valid_until === plan.valid_until) {
+    return { ok: `Sin cambios: ${validityLabel(next)}.` };
+  }
+  await withTransaction(async (db) => {
+    await db.query(`UPDATE plans SET valid_from = $2, valid_until = $3 WHERE id = $1`, [
+      planId,
+      next.valid_from,
+      next.valid_until,
+    ]);
+    // Queda en el historial de cada domiciliación abierta del plan.
+    await db.query(
+      `INSERT INTO mandate_history (mandate_id, action, status, actor, detail)
+       SELECT id, 'plan_changed', status, 'company', $2 FROM mandates
+        WHERE plan_id = $1 AND status IN ('active', 'paused')`,
+      [planId, `Vigencia: ${validityLabel(plan)} → ${validityLabel(next)}`],
+    );
+  });
   refresh();
   return { ok: `Vigencia guardada: ${validityLabel({ valid_from: parsed.data.validFrom ?? null, valid_until: parsed.data.validUntil ?? null })}.` };
 }
@@ -97,6 +119,22 @@ export async function chargeNowAction(mandateId: string): Promise<void> {
   const session = await requireCompany();
   if (!(await companyOwnsMandate(session.companyId, mandateId))) return;
   await chargeNow(mandateId);
+  refresh();
+}
+
+/** La empresa reenvía al cliente la confirmación de que recibió su pago. */
+export async function resendReceiptAction(chargeId: string): Promise<void> {
+  const session = await requireCompany();
+  const r = await getReceipt(chargeId);
+  if (!r || r.company_id !== session.companyId) return;
+  const { rows } = await query<{ mandate_id: string }>(`SELECT mandate_id FROM charges WHERE id = $1`, [chargeId]);
+  await logEvent(getPool(), {
+    mandateId: rows[0].mandate_id,
+    chargeId,
+    type: "receipt_resent",
+    message: await receiptMessage(getPool(), chargeId),
+  });
+  await flushNotifications();
   refresh();
 }
 
@@ -262,6 +300,13 @@ export async function confirmMandate(planId: string, prev: MandateState, formDat
     ],
   );
   if (rows[0]) {
+    await recordHistory(null, {
+      mandateId: rows[0].id,
+      action: "created",
+      status: "active",
+      actor: "customer",
+      detail: `Alta con mandato digital firmado. Primer cobro: ${formatDate(firstDate)}`,
+    });
     await logEvent(getPool(), {
       mandateId: rows[0].id,
       type: "mandate_accepted",
@@ -323,7 +368,18 @@ export async function setMandateStatusAction(mandateId: string, status: "active"
     active: "Reactivaste tus cobros programados.",
     paused: "Pausaste tus cobros programados. No recibirás solicitudes hasta que los reactives.",
   };
-  await query(`UPDATE mandates SET status = $2 WHERE id = $1 AND status IN ('active', 'paused')`, [mandateId, status]);
+  const changed = await query(
+    `UPDATE mandates SET status = $2 WHERE id = $1 AND status IN ('active', 'paused') AND status <> $2`,
+    [mandateId, status],
+  );
+  if (!changed.rowCount) return refresh();
+  await recordHistory(null, {
+    mandateId,
+    action: status === "paused" ? "paused" : "resumed",
+    status,
+    actor: "customer",
+    detail: status === "paused" ? "Cobros detenidos por el cliente" : "Cobros reactivados por el cliente",
+  });
   if (status === "paused") {
     await query(
       `UPDATE charges SET status = 'cancelled', next_attempt_at = NULL
@@ -345,11 +401,31 @@ export async function updatePreferencesAction(mandateId: string, formData: FormD
   if (!(await customerOwnsMandate(session.customerId, mandateId))) return;
   const parsed = prefsSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return;
-  await query(`UPDATE mandates SET preferred_hour = $2, reminder_days_before = $3 WHERE id = $1`, [
-    mandateId,
-    parsed.data.preferredHour,
-    parsed.data.reminderDays,
-  ]);
+  const p = parsed.data;
+  const { rows } = await query<{ preferred_hour: number; reminder_days_before: number; status: string }>(
+    `UPDATE mandates m SET preferred_hour = $2, reminder_days_before = $3
+       FROM mandates old WHERE old.id = m.id AND m.id = $1
+     RETURNING old.preferred_hour, old.reminder_days_before, m.status`,
+    [mandateId, p.preferredHour, p.reminderDays],
+  );
+  const old = rows[0];
+  if (old) {
+    const days = (n: number) => (n ? `${n} día(s) antes` : "sin recordatorio");
+    const changes = [
+      old.preferred_hour !== p.preferredHour && `hora ${formatHour(old.preferred_hour)} → ${formatHour(p.preferredHour)}`,
+      old.reminder_days_before !== p.reminderDays &&
+        `recordatorio ${days(old.reminder_days_before)} → ${days(p.reminderDays)}`,
+    ].filter(Boolean);
+    if (changes.length) {
+      await recordHistory(null, {
+        mandateId,
+        action: "preferences",
+        status: old.status,
+        actor: "customer",
+        detail: changes.join(" · "),
+      });
+    }
+  }
   refresh();
 }
 

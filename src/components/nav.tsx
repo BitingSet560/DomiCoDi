@@ -25,7 +25,11 @@ export async function NavLinks() {
 
   return (
     <>
-      {session.role === "company" ? (
+      {session.role === "admin" ? (
+        <Link href="/admin" className={link}>
+          Resumen
+        </Link>
+      ) : session.role === "company" ? (
         <>
           <Link href="/empresa" className={link}>
             Panel
