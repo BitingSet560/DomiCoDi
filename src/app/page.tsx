@@ -7,7 +7,7 @@ const steps = [
   { t: "El cliente escanea y acepta", d: "Firma un mandato digital: autoriza que le enviemos solicitudes, no cargos." },
   { t: "Recordatorio a tiempo", d: "Antes de cada fecha le avisamos cuánto, de quién y cuándo." },
   { t: "Solicitud CoDi en su mejor hora", d: "Enviamos el cobro a la hora en que suele pagar; él lo autoriza en su banco." },
-  { t: "Pago por SPEI al instante", d: "La empresa recibe la confirmación. Si vence, reintentamos automáticamente." },
+  { t: "Pago por SPEI al instante y sin cargos", d: "La empresa recibe la confirmación. Si vence, reintentamos automáticamente." },
 ];
 
 export default function Home() {
