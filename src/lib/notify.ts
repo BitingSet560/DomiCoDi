@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { query } from "./db";
+import { configuredPublicUrl } from "./public-url";
 
 // Eventos + avisos por WhatsApp (Infobip o Twilio) y SMS (Infobip o Twilio).
 //
@@ -228,7 +229,7 @@ export async function sendDirectMessage(channel: Channel, phone: string, body: s
 }
 
 function buildBody(company: string, message: string): string {
-  const base = process.env.APP_URL?.replace(/\/$/, "");
+  const base = configuredPublicUrl();
   const link = base ? `\n\nTus compromisos: ${base}/cliente` : "";
   return `DomiCodi · ${company}\n${message}${link}`;
 }

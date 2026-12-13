@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import QRCode from "qrcode";
 import { Badge, btn, Card, Skeleton } from "@/components/ui";
 import { requireCompany } from "@/lib/auth";
+import { publicUrl } from "@/lib/public-url";
 import { getPlan } from "@/lib/data";
 import { countCharges, formatMoney, frequencyLabel, planFirstChargeDate, validityLabel, validityState, VALIDITY_STATUS } from "@/lib/format";
 import { PlanValidityForm } from "../../plan-form";
@@ -18,14 +19,6 @@ export default function PlanPage({ params }: PageProps<"/empresa/planes/[id]">) 
   );
 }
 
-/** URL pública para el QR. Usa APP_URL (p. ej. la IP de tu laptop en la red) para escanearlo desde un celular. */
-async function baseUrl(): Promise<string> {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  return `${proto}://${host}`;
-}
 
 async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
   await connection();
@@ -34,7 +27,8 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
   const plan = await getPlan(id);
   if (!plan || plan.company_id !== session.companyId) notFound();
 
-  const url = `${await baseUrl()}/alta/${plan.id}`;
+  const base = publicUrl(await headers());
+  const url = `${base.url}/alta/${plan.id}`;
   const state = validityState(plan);
   const first = planFirstChargeDate(plan);
   const remaining = first ? countCharges(plan, first) : 0;
@@ -94,6 +88,17 @@ async function PlanQr({ params }: { params: Promise<{ id: string }> }) {
           {/* eslint-disable-next-line @next/next/no-img-element -- data URL generado en el servidor */}
           <img src={qr} alt={`Código QR para darse de alta en ${plan.name}`} className="mx-auto w-full max-w-xs" />
           <p className="mt-2 break-all text-xs text-slate-400">{url}</p>
+          {base.source === "lan" && (
+            <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+              Estás en tu computadora: este QR usa la IP de tu red local. Para abrirlo, el celular debe estar en la
+              misma red Wi-Fi. En Railway apunta a tu dominio público.
+            </p>
+          )}
+          {base.source === "localhost" && (
+            <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+              Este QR apunta a localhost y un celular no podrá abrirlo. Define APP_URL con tu dominio público.
+            </p>
+          )}
         </div>
       </Card>
       <Card className="space-y-3">

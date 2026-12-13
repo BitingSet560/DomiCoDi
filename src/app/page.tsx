@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { btn } from "@/components/ui";
+import { Tutorial } from "./tutorial";
 
 const steps = [
   { t: "La empresa crea un plan", d: "Monto, frecuencia y día de cobro. DomiCodi genera un código QR." },
@@ -31,6 +32,9 @@ export default function Home() {
             <Link href="/cliente" className={btn.secondary}>
               Ver mis compromisos
             </Link>
+            <a href="#tutorial" className={`${btn.secondary} border-transparent`}>
+              Ver tutorial ↓
+            </a>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 text-sm">
@@ -62,6 +66,8 @@ export default function Home() {
           ))}
         </ol>
       </section>
+
+      <Tutorial />
     </div>
   );
 }
