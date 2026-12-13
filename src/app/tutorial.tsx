@@ -239,7 +239,7 @@ const STEPS: Record<Role, Step[]> = {
     },
     {
       title: "Acepta el mandato con un código",
-      text: "Escribe tu nombre y el celular ligado a tu app bancaria, elige a qué hora prefieres pagar y si quieres recordatorio. Te mandamos un código por WhatsApp o SMS para firmar el mandato digital.",
+      text: "Escribe tu nombre y el celular ligado a tu app bancaria, elige a qué hora prefieres pagar y si quieres recordatorio. Te mandamos un código por WhatsApp para firmar el mandato digital.",
       tip: "El mandato no es un cargo automático: solo autoriza que te enviemos solicitudes de cobro. Tú apruebas cada pago.",
       mock: (
         <Phone>
@@ -296,7 +296,7 @@ const STEPS: Record<Role, Step[]> = {
     },
     {
       title: "Controla tus compromisos",
-      text: "Entra a «Mis compromisos» con tu celular y un código. Ahí ves tus próximos cobros, pagas por adelantado, cambias la hora o el recordatorio, pausas o cancelas tu domiciliación y consultas su historial.",
+      text: "Entra a «Mis compromisos» con tu celular y un código que te llega por WhatsApp. Ahí ves tus próximos cobros, pagas por adelantado, cambias la hora o el recordatorio, pausas o cancelas tu domiciliación y consultas su historial.",
       mock: (
         <Phone>
           <div className="flex items-center justify-between">

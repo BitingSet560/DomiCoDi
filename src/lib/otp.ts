@@ -25,13 +25,20 @@ function hashCode(otpId: string, code: string): string {
 }
 
 /**
- * Canales en orden de preferencia. Por defecto WhatsApp y, si falla o no está configurado,
- * SMS. OTP_CHANNEL=sms o OTP_CHANNEL=whatsapp fuerza un solo canal.
+ * Canales para el código, en orden. Por defecto solo WhatsApp (no se manda SMS).
+ * OTP_CHANNEL=sms usa SMS; OTP_CHANNEL=whatsapp,sms usa SMS solo si WhatsApp falla.
  */
 function otpChannels(): Channel[] {
-  if (process.env.OTP_CHANNEL === "sms") return ["sms"];
-  if (process.env.OTP_CHANNEL === "whatsapp") return ["whatsapp"];
-  return ["whatsapp", "sms"];
+  const list = (process.env.OTP_CHANNEL ?? "whatsapp")
+    .split(",")
+    .map((c) => c.trim().toLowerCase())
+    .filter((c): c is Channel => c === "whatsapp" || c === "sms");
+  return list.length ? [...new Set(list)] : ["whatsapp"];
+}
+
+/** Mostrar el código en pantalla solo en desarrollo o con NOTIFY_MODE=mock, nunca en producción real. */
+function canSimulate(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.NOTIFY_MODE === "mock";
 }
 
 export const CHANNEL_LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", sms: "SMS" };
@@ -49,6 +56,10 @@ async function deliver(phone: string, body: string): Promise<{ channel: Channel;
   const preferred = otpChannels();
   const live = preferred.filter(hasProvider);
   if (live.length === 0) {
+    if (!canSimulate()) {
+      console.error(`[otp] ${preferred.join("/")} sin proveedor configurado: no se puede enviar el código`);
+      throw new Error("OTP channel not configured");
+    }
     await sendDirectMessage(preferred[0], phone, body);
     return { channel: preferred[0], simulated: true };
   }
