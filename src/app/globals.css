@@ -35,3 +35,18 @@ body {
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
 
+
+/*
+ * El cursor de texto (la barrita que parpadea) solo debe verse donde se puede escribir.
+ * Con la "navegación con cursor" del navegador (F7 en Chrome/Edge) aparecía al hacer clic
+ * en cualquier texto, como si fuera editable (solo se ve en campos de formulario).
+ */
+html {
+  caret-color: transparent;
+}
+input,
+textarea,
+select,
+[contenteditable]:not([contenteditable="false"]) {
+  caret-color: auto;
+}
