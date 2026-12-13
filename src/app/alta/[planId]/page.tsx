@@ -14,6 +14,7 @@ import {
   validityLabel,
   validityState,
 } from "@/lib/format";
+import { CodiHelp } from "@/components/codi-help";
 import { MandateForm } from "./mandate-form";
 
 export default function AltaPage({ params }: PageProps<"/alta/[planId]">) {
@@ -75,6 +76,8 @@ async function Alta({ params }: { params: Promise<{ planId: string }> }) {
           Este plan ya terminó su vigencia y no acepta nuevas domiciliaciones.
         </p>
       ) : (
+        <>
+        <CodiHelp />
         <MandateForm
           planId={plan.id}
           company={plan.company_name}
@@ -84,6 +87,7 @@ async function Alta({ params }: { params: Promise<{ planId: string }> }) {
               : null
           }
         />
+        </>
       )}
     </Card>
   );
