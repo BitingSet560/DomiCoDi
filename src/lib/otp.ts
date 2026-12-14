@@ -25,15 +25,15 @@ function hashCode(otpId: string, code: string): string {
 }
 
 /**
- * Canales para el código, en orden. Por defecto solo WhatsApp (no se manda SMS).
- * OTP_CHANNEL=sms usa SMS; OTP_CHANNEL=whatsapp,sms usa SMS solo si WhatsApp falla.
+ * Canales para el código, en orden. Por defecto solo SMS (Twilio si hay credenciales).
+ * OTP_CHANNEL=whatsapp usa WhatsApp; OTP_CHANNEL=sms,whatsapp usa WhatsApp solo si el SMS falla.
  */
 function otpChannels(): Channel[] {
-  const list = (process.env.OTP_CHANNEL ?? "whatsapp")
+  const list = (process.env.OTP_CHANNEL ?? "sms")
     .split(",")
     .map((c) => c.trim().toLowerCase())
     .filter((c): c is Channel => c === "whatsapp" || c === "sms");
-  return list.length ? [...new Set(list)] : ["whatsapp"];
+  return list.length ? [...new Set(list)] : ["sms"];
 }
 
 /** Mostrar el código en pantalla solo en desarrollo o con NOTIFY_MODE=mock, nunca en producción real. */

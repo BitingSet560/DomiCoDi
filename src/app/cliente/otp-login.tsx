@@ -6,7 +6,7 @@ import { SubmitButton } from "@/components/client";
 import { keepValues } from "@/components/form-values";
 import { btn, Card, input, label } from "@/components/ui";
 
-/** Inicio de sesión del cliente: celular → código por WhatsApp → (si es nuevo) nombre. */
+/** Inicio de sesión del cliente: celular → código por SMS → (si es nuevo) nombre. */
 export function OtpLogin() {
   const [sent, requestAction] = useActionState(keepValues<AuthState>(requestCustomerLogin), undefined);
   const [verified, verifyAction] = useActionState(keepValues<AuthState>(verifyCustomerLogin), undefined);
@@ -19,7 +19,7 @@ export function OtpLogin() {
         <div>
           <h1 className="text-xl font-bold">Mis compromisos de pago</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Entra con tu celular. Te mandamos un código por WhatsApp; no necesitas contraseña.
+            Entra con tu celular. Te mandamos un código por SMS; no necesitas contraseña.
           </p>
         </div>
 

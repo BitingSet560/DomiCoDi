@@ -45,7 +45,7 @@ type Sender = (channel: Channel, phone: string, body: string) => Promise<string>
 /**
  * Proveedor para cada canal, o null si se simula.
  * - WhatsApp: WHATSAPP_PROVIDER=infobip | twilio. Si no se indica, Infobip cuando hay INFOBIP_WHATSAPP_FROM.
- * - SMS: SMS_PROVIDER=infobip | twilio. Si no se indica, Infobip cuando hay INFOBIP_API_KEY.
+ * - SMS: SMS_PROVIDER=infobip | twilio. Si no se indica, Twilio cuando hay sus credenciales; si no, Infobip.
  */
 function senderFor(channel: Channel): Sender | null {
   if (process.env.NOTIFY_MODE === "mock") return null;
@@ -58,7 +58,7 @@ function senderFor(channel: Channel): Sender | null {
     return twilioReady ? sendTwilio : null;
   }
 
-  const provider = process.env.SMS_PROVIDER ?? (process.env.INFOBIP_API_KEY ? "infobip" : "twilio");
+  const provider = process.env.SMS_PROVIDER ?? (twilioReady ? "twilio" : "infobip");
   if (provider === "infobip") return infobipReady ? sendInfobip : null;
   return twilioReady ? sendTwilio : null;
 }

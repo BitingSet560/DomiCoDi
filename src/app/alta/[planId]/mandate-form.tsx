@@ -151,7 +151,7 @@ export function MandateForm({ planId, company, customer }: Props) {
           <li>Si una solicitud vence sin autorizarla, se me podrá reenviar hasta 3 veces.</li>
           <li>Puedo pausar o cancelar este mandato en cualquier momento desde mi panel.</li>
           <li>Acepto recibir recordatorios y avisos de cobro por el canal que elegí.</li>
-          <li>Firmo este mandato con un código que me llega por WhatsApp a mi celular.</li>
+          <li>Firmo este mandato con un código que me llega por SMS a mi celular.</li>
         </ul>
         <label className="mt-3 flex items-start gap-2">
           <input type="checkbox" name="accept" required defaultChecked={v.accept === "on"} className="mt-0.5 size-4 accent-brand-600" />
