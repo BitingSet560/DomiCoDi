@@ -48,6 +48,14 @@ export const REQUEST_EXPIRATION_SECONDS = Math.max(
   Number(process.env.CODI_EXPIRATION_SECONDS ?? 600),
 );
 
+/**
+ * ¿Se muestra el botón "Autorizar en mi banco (simulado)"? Solo en desarrollo;
+ * en producción (Railway) se oculta, salvo con ALLOW_SIMULATED_AUTH=1.
+ */
+export function canSimulateAuthorization(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.ALLOW_SIMULATED_AUTH === "1";
+}
+
 export function isMockTransaction(transactionId: string | null | undefined): boolean {
   return !transactionId || transactionId.startsWith("mock_");
 }

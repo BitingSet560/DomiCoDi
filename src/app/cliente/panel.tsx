@@ -12,7 +12,7 @@ import { AutoRefresh, SubmitButton } from "@/components/client";
 import { CANCEL_REASONS, getHistory } from "@/lib/mandates";
 import { StatusHistory } from "@/components/status-history";
 import { Badge, btn, Card, CardTitle } from "@/components/ui";
-import { isMockTransaction } from "@/lib/codi";
+import { canSimulateAuthorization, isMockTransaction } from "@/lib/codi";
 import { getCustomer, getCustomerCharges, getCustomerEvents, getCustomerMandates } from "@/lib/data";
 import {
   CHARGE_STATUS,
@@ -93,7 +93,7 @@ export async function CustomerPanel({ customerId: id }: { customerId: string }) 
               {c.concept} · vence {c.expires_at ? formatDateTime(c.expires_at) : "pronto"} · intento {c.attempts}
             </p>
           </div>
-          {isMockTransaction(c.pey_transaction_id) ? (
+          {canSimulateAuthorization() && isMockTransaction(c.pey_transaction_id) ? (
             <form action={authorizeAction.bind(null, c.id)}>
               <SubmitButton className={btn.primary} pending="Autorizando…">
                 Autorizar en mi banco (simulado)

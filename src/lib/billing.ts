@@ -3,7 +3,7 @@ import { PeyError } from "./pey";
 import { syncPayoutAccounts } from "./payout";
 import { flushNotifications, logEvent } from "./notify";
 import { recordHistory } from "./mandates";
-import { checkPaid, isMockTransaction, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
+import { canSimulateAuthorization, checkPaid, isMockTransaction, REQUEST_EXPIRATION_SECONDS, sendCodiRequest } from "./codi";
 import type { PoolClient } from "pg";
 import { formatDate, formatDateTime, formatHour, formatMoney, receiptFolio, TZ, todayMx } from "./format";
 
@@ -373,6 +373,7 @@ export async function chargeNow(mandateId: string): Promise<void> {
 /** Simulación de la app bancaria: el cliente autoriza la solicitud CoDi pendiente. */
 export async function simulateAuthorization(chargeId: string): Promise<boolean> {
   // Un cobro real de Pey solo se marca pagado cuando Pey lo confirma, nunca con este botón.
+  if (!canSimulateAuthorization()) return false;
   const { rows } = await query<{ pey_transaction_id: string | null }>(
     `SELECT pey_transaction_id FROM charges WHERE id = $1`,
     [chargeId],
